@@ -65,6 +65,7 @@ data class StageCounts(val searching: Int, val returnVisit: Int, val bibleStudy:
         PipelineStage.SEARCHING -> searching
         PipelineStage.RETURN_VISIT -> returnVisit
         PipelineStage.BIBLE_STUDY -> bibleStudy
+        PipelineStage.UNASSIGNED_HH -> 0
     }
 
     operator fun plus(other: StageCounts) = StageCounts(searching + other.searching, returnVisit + other.returnVisit, bibleStudy + other.bibleStudy)
@@ -194,4 +195,5 @@ private fun stageName(stage: PipelineStage): String = when (stage) {
     PipelineStage.SEARCHING -> "Searching"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }

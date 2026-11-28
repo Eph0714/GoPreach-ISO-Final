@@ -70,6 +70,7 @@ const val REPROOF_PUBLISHER = "Reproof Publisher"
 const val SEARCHING = "Searching"
 const val RETURN_VISIT = "Return Visit"
 const val BIBLE_STUDY = "Bible Study"
+const val UNASSIGNED_HH = "Unassigned House Holder"
 /** "Congregation Elder" per this feature's own naming — same
  * [AdminRole.COORDINATOR_ELDER] this app calls "Coordinator Elder"
  * everywhere else; only this module's own display label changed; the
@@ -184,6 +185,7 @@ class ContactRecordViewModel(
                     PipelineStage.SEARCHING -> SEARCHING
                     PipelineStage.RETURN_VISIT -> RETURN_VISIT
                     PipelineStage.BIBLE_STUDY -> BIBLE_STUDY
+                    PipelineStage.UNASSIGNED_HH -> UNASSIGNED_HH
                 }
                 ContactRow(
                     name = interestedPerson.name,

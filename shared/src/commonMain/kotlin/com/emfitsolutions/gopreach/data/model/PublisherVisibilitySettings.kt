@@ -40,6 +40,8 @@ data class PublisherVisibilitySettings(
         PipelineStage.SEARCHING -> showOthersSearching
         PipelineStage.RETURN_VISIT -> showOthersReturnVisit
         PipelineStage.BIBLE_STUDY -> showOthersBibleStudy
+        // An Unassigned House Holder belongs to no publisher yet: it is never one of "the others' records" a publisher may be shown.
+        PipelineStage.UNASSIGNED_HH -> false
     }
 
     companion object {

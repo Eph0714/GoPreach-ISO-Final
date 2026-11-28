@@ -79,6 +79,7 @@ private fun PipelineStage.assignmentLabel(): String = when (this) {
     PipelineStage.SEARCHING -> "Searching"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }
 
 private enum class AssignmentFilter(val label: String) {
@@ -326,6 +327,7 @@ fun PublisherAssignmentScreen(
                             "Searching" to shown.count { it.pipelineStage == com.emfitsolutions.gopreach.data.model.PipelineStage.SEARCHING }.toString(),
                             "Return Visits" to shown.count { it.pipelineStage == com.emfitsolutions.gopreach.data.model.PipelineStage.RETURN_VISIT }.toString(),
                             "Bible Studies" to shown.count { it.pipelineStage == com.emfitsolutions.gopreach.data.model.PipelineStage.BIBLE_STUDY }.toString(),
+                            "Unassigned HH" to shown.count { it.pipelineStage == com.emfitsolutions.gopreach.data.model.PipelineStage.UNASSIGNED_HH }.toString(),
                         ),
                         Modifier.padding(top = 8.dp),
                     )
@@ -345,7 +347,8 @@ fun PublisherAssignmentScreen(
             onSave = { viewModel.saveEnrolledRecord(it, currentPersonId); showToast("${stage.assignmentLabel()} record added.") },
             onDismiss = { showCreate = false },
             viewModel = viewModel,
-            assignablePublishers = publishers,
+            // An Unassigned House Holder is saved with no publisher; it is assigned afterwards with the Assign Publisher icon.
+            assignablePublishers = if (stage == PipelineStage.UNASSIGNED_HH) null else publishers,
         )
     }
 

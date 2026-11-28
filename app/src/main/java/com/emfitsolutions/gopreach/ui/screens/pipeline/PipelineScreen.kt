@@ -140,6 +140,7 @@ private fun PipelineStage.label(): String = when (this) {
     PipelineStage.SEARCHING -> "Searching"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }
 
 /** "Searching Interested Person / Return Visit / Bible Study" — the full
@@ -156,6 +157,8 @@ private fun PipelineStage.nextStage(): PipelineStage? = when (this) {
     PipelineStage.SEARCHING -> PipelineStage.RETURN_VISIT
     PipelineStage.RETURN_VISIT -> PipelineStage.BIBLE_STUDY
     PipelineStage.BIBLE_STUDY -> null
+    // An Unassigned House Holder has no single next step: it goes to Searching, Return Visit or Bible Study once assigned (see [PipelineActionButtons]).
+    PipelineStage.UNASSIGNED_HH -> null
 }
 
 /** "Add Reverse Status Movement" — the single stage one step *backward* of
@@ -167,6 +170,7 @@ private fun PipelineStage.previousStage(): PipelineStage? = when (this) {
     PipelineStage.SEARCHING -> null
     PipelineStage.RETURN_VISIT -> PipelineStage.SEARCHING
     PipelineStage.BIBLE_STUDY -> PipelineStage.RETURN_VISIT
+    PipelineStage.UNASSIGNED_HH -> null
 }
 
 /** "Visited by" for a Return Visit, "Studied by" for a Bible Study (spec's
@@ -539,7 +543,7 @@ private fun PipelineListScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             // One slim toolbar: the drop-down (Ministry tab) on the left, then PDF, Excel and the recycle bin.
             val actions = com.emfitsolutions.gopreach.platform.rememberPlatformActions()
-            val kind = when (stage) { PipelineStage.SEARCHING -> "Searching"; PipelineStage.RETURN_VISIT -> "Return Visit"; PipelineStage.BIBLE_STUDY -> "Bible Study" }
+            val kind = when (stage) { PipelineStage.SEARCHING -> "Searching"; PipelineStage.RETURN_VISIT -> "Return Visit"; PipelineStage.BIBLE_STUDY -> "Bible Study"; PipelineStage.UNASSIGNED_HH -> "Unassigned HH" }
             val exportTable = remember(people, publisherNames) {
                 com.emfitsolutions.gopreach.data.print.ReportTable(
                     title = (if (ministryScope == 1) "My FS Group " else if (ministryScope == 0 || (ministryScope == null && mineOnly)) "My " else "Congregation ") + kind + " Record",
@@ -884,9 +888,11 @@ internal fun PipelinePersonDialog(
 
     fun submit() {
         if (isSubmitted) return
+        // An Unassigned House Holder needs only its name; every other field is optional.
+        val unassignedHh = (existingPerson?.pipelineStage ?: stage) == PipelineStage.UNASSIGNED_HH
         val message = requiredFieldsMessage(
             "Name" to name.isNotBlank(),
-            "Gender" to (gender != null),
+            "Gender" to (unassignedHh || gender != null),
         )
         if (message != null) {
             errorMessage = message
@@ -1292,6 +1298,7 @@ internal fun PipelinePersonDetailScreen(
         PipelineStage.SEARCHING -> true
         PipelineStage.BIBLE_STUDY -> canManageParent
         PipelineStage.RETURN_VISIT -> true
+        PipelineStage.UNASSIGNED_HH -> canManageParent
     }
 
     if (showBinChoice) {
@@ -1440,7 +1447,8 @@ internal fun PipelinePersonDetailScreen(
                 item {
                     EditSectionHeader("Actions", modifier = Modifier.padding(top = 16.dp))
                     PipelineActionButtons(
-                        stage = stage,
+                        stage = livePerson.pipelineStage,
+                        isAssigned = livePerson.publisherPersonId.isNotBlank(),
                         forwardRequest = forwardRequest,
                         publisherForwardRequest = publisherForwardRequest,
                         onAdvanceStage = { newStage -> pendingStageChange = newStage },
@@ -1685,8 +1693,28 @@ private fun PipelineActionButtons(
     onShowForwardToPublisherDialog: () -> Unit,
     onCancelForward: () -> Unit,
     onCancelPublisherForward: () -> Unit,
+    /** The record has a publisher (an Unassigned House Holder can only leave its list once it has one). */
+    isAssigned: Boolean = true,
 ) {
     val iconModifier = Modifier.size(18.dp).padding(end = 8.dp)
+    if (stage == PipelineStage.UNASSIGNED_HH) {
+        // An Unassigned House Holder goes to Searching, Return Visit or Bible Study, and only after it is assigned to a publisher
+        // (Publisher Assignment, by the FS Group's Overseer, Servant or Assistant). The server refuses the move otherwise too.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!isAssigned) Text(
+                "Assign this House Holder to a publisher first (Publisher Assignment). Then it can be moved to Searching, Return Visit or Bible Study.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            PipelineStage.ministry.forEach { target ->
+                Button(onClick = { onAdvanceStage(target) }, enabled = isAssigned, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = iconModifier)
+                    Text("Move to ${target.label()}")
+                }
+            }
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // "Add Reverse Status Movement" — Searching only ever offers the
         // forward move (nothing precedes it); Bible Study only the backward

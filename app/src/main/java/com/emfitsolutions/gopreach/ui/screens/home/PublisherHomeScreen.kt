@@ -557,6 +557,7 @@ fun PublisherHomeScreen(
                                     when (e.stage) {
                                         "BIBLE_STUDY" -> Destinations.bibleStudyPerson(e.recordId)
                                         "RETURN_VISIT" -> Destinations.returnVisitPerson(e.recordId)
+                                        "UNASSIGNED_HH" -> { com.emfitsolutions.gopreach.ui.screens.pipeline.PublisherAssignmentPreset.set(e.recordId); Destinations.PUBLISHER_ASSIGNMENT }
                                         else -> Destinations.searchingPerson(e.recordId)
                                     },
                                 )
@@ -836,6 +837,7 @@ fun PublisherHomeScreen(
                                     com.emfitsolutions.gopreach.data.model.PipelineStage.BIBLE_STUDY -> Destinations.bibleStudyPerson(item.person.id)
                                     com.emfitsolutions.gopreach.data.model.PipelineStage.RETURN_VISIT -> Destinations.returnVisitPerson(item.person.id)
                                     com.emfitsolutions.gopreach.data.model.PipelineStage.SEARCHING -> Destinations.searchingPerson(item.person.id)
+                                    com.emfitsolutions.gopreach.data.model.PipelineStage.UNASSIGNED_HH -> { com.emfitsolutions.gopreach.ui.screens.pipeline.PublisherAssignmentPreset.set(item.person.id); Destinations.PUBLISHER_ASSIGNMENT }
                                 },
                             )
                         },

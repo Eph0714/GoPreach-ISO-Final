@@ -31,7 +31,7 @@ export async function recordVisibility(store, get, actor, congregation) {
     if (groupMembers) return groupMembers.has(owner) || owner === '';
     if (owner === actor.personId) return true;
     const stage = r.pipelineStage ?? 'SEARCHING';
-    if (owner === '') return stage !== 'BIBLE_STUDY';
+    if (owner === '') return stage !== 'BIBLE_STUDY' && stage !== 'UNASSIGNED_HH'; // an Unassigned House Holder is for the FS Group officers
     return showOthers[SHOW_KEY[stage]] === true;
   };
   return { wide, visible };

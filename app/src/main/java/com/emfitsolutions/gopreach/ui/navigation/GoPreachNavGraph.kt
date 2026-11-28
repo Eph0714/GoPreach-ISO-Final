@@ -1028,6 +1028,9 @@ fun GoPreachNavGraph(
                     isSuperAdmin = AdminRole.SUPER_ADMIN in heldRoles,
                     congregationId = ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId,
                     groupId = ownGroupAssignment?.groupId,
+                    // Unassigned House Holders are encoded by an FS Group's Overseer, Servant or Assistant (and the congregation-wide managers).
+                    canEncodeUnassigned = heldRoles anyIn setOf(AdminRole.SUPER_ADMIN, AdminRole.ADMIN_PER_CONGREGATION, AdminRole.COORDINATOR_ELDER, AdminRole.SERVICE_OVERSEER, AdminRole.SECRETARY) ||
+                        com.emfitsolutions.gopreach.ui.screens.groupmodules.officerSlotOf(currentPersonId, ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId, session.groups) != null,
                 ),
                 onLookAround = { lat, lng -> navController.navigate(Destinations.territoryMapFocusedOn(lat, lng, "Found location")) },
                 onOpenRecord = { stage, id ->
@@ -1036,6 +1039,7 @@ fun GoPreachNavGraph(
                             com.emfitsolutions.gopreach.data.model.PipelineStage.BIBLE_STUDY -> Destinations.bibleStudyPerson(id)
                             com.emfitsolutions.gopreach.data.model.PipelineStage.RETURN_VISIT -> Destinations.returnVisitPerson(id)
                             com.emfitsolutions.gopreach.data.model.PipelineStage.SEARCHING -> Destinations.searchingPerson(id)
+                            com.emfitsolutions.gopreach.data.model.PipelineStage.UNASSIGNED_HH -> { com.emfitsolutions.gopreach.ui.screens.pipeline.PublisherAssignmentPreset.set(id); Destinations.PUBLISHER_ASSIGNMENT }
                         },
                     )
                 },

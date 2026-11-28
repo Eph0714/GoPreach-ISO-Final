@@ -722,6 +722,22 @@
     "date": "2026-11-11",
     "notes": "Territory Map: the category buttons (All, Searching, Return Visit, Bible Study) now show their full text, wrapping onto two lines instead of cutting letters off.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.58",
+    "versionCode": 291,
+    "date": "2026-11-28",
+    "notes": "Field Service Report and other lists now show every publisher of your FS Group again. Some phones had missed older records after sign-in; this update downloads everything once more so the phone matches the website.",
+    "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.59",
+    "versionCode": 292,
+    "date": "2026-11-28",
+    "notes": "New: Unassigned House Holder (Unassigned HH). FS Group Overseers, Servants and Assistants can add a householder with only a name (Capture Coordinate: 'Add to Unassigned HH', or Publisher Assignment > Unassigned HH), give it to a publisher, and once assigned move it to Searching, Return Visit or Bible Study.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]

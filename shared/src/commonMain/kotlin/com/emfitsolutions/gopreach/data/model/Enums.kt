@@ -242,9 +242,19 @@ enum class VisitOutcome {
  * Person) — from the Searching/Return Visit/Bible Study module's own screen
  * (see PipelineViewModel.advanceStage, and that same screen's own
  * `nextStage()`/`previousStage()`); never a direct Searching↔Bible Study
- * jump in either direction. */
+ * jump in either direction.
+ *
+ * [UNASSIGNED_HH] (Unassigned House Holder): a householder encoded by an FS Group's Overseer, Servant or Assistant (or a congregation-wide
+ * manager) that no publisher handles yet. It has the same fields as Searching (only the name is required). It can be moved to Searching,
+ * Return Visit or Bible Study only after it is assigned to a publisher (Publisher Assignment), and nothing is ever moved back into it. */
 @kotlinx.serialization.Serializable
-enum class PipelineStage { SEARCHING, RETURN_VISIT, BIBLE_STUDY }
+enum class PipelineStage { SEARCHING, RETURN_VISIT, BIBLE_STUDY, UNASSIGNED_HH;
+
+    companion object {
+        /** The three ministry lists a publisher works in (everything except [UNASSIGNED_HH]). */
+        val ministry: List<PipelineStage> = listOf(SEARCHING, RETURN_VISIT, BIBLE_STUDY)
+    }
+}
 
 /** Lifecycle of one cross-congregation [ForwardRequest] ("Forward to Other
  * Congregation" spec flow) — same enum also backs the same-congregation

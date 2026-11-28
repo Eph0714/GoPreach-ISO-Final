@@ -67,6 +67,7 @@ private fun PipelineStage.label(): String = when (this) {
     PipelineStage.SEARCHING -> "Search Record"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }
 
 /** One dropdown of the filter bar: [allLabel] clears the choice, [options] are (value, label) pairs. */

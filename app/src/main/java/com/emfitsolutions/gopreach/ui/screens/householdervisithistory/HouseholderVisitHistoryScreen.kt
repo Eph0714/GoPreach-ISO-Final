@@ -67,6 +67,7 @@ private fun PipelineStage.statusLabel(): String = when (this) {
     PipelineStage.SEARCHING -> "Found Interested"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned House Holder"
 }
 
 /** "STATUS VISUAL DISTINCTION" — spec's exact fixed colors, deliberately
@@ -87,6 +88,7 @@ private fun PipelineStage.statusColor(): Color = when (this) {
     PipelineStage.BIBLE_STUDY -> Color(0xFF1565C0)
     PipelineStage.RETURN_VISIT -> Color(0xFF2E7D32)
     PipelineStage.SEARCHING -> Color.Unspecified
+    PipelineStage.UNASSIGNED_HH -> Color(0xFFE65100)
 }
 
 /** "Bible Study = ... BOLD; Return Visit/Found Interested = ... REGULAR" —
@@ -105,6 +107,7 @@ private fun PipelineStage.statusCssColor(): String? = when (this) {
     PipelineStage.BIBLE_STUDY -> "#1565C0"
     PipelineStage.RETURN_VISIT -> "#2E7D32"
     PipelineStage.SEARCHING -> null
+    PipelineStage.UNASSIGNED_HH -> "#E65100"
 }
 
 private fun Visit.statusLabel(): String = outcome.name.replace('_', ' ')

@@ -557,9 +557,18 @@ export async function authorizeRulesWrite(actor, grant, op, collection, id, next
       if (!isDelete && !same(next.supportingImages ?? [], old?.supportingImages ?? []) && !(await captureImageAllowed(get))) {
         return deny('Image capture is turned off by the Super Admin');
       }
-      if (isCreate) return verdict(await h.inMyActiveCongregationByNameOrId(nul(next.congregationId)), 'Other congregation');
+      if (isCreate) {
+        if (!(await h.inMyActiveCongregationByNameOrId(nul(next.congregationId)))) return deny('Other congregation');
+        if (nul(next.pipelineStage) === UNASSIGNED_HH) {
+          if (!(await mayEncodeUnassigned(h, nul(next.congregationId)))) return deny('Only the Overseer, Servant or Assistant of an FS Group encodes an Unassigned House Holder');
+          if (nul(next.publisherPersonId)) return deny('An Unassigned House Holder is saved without a publisher; assign it afterwards in Publisher Assignment');
+        }
+        return ok();
+      }
       if (isUpdate) {
         if (!((await h.inMyActiveCongregationByNameOrId(nul(old.congregationId))) || h.canManagePublisherReportsFor(nul(next.congregationId)))) return deny('Other congregation');
+        const unassigned = await guardUnassignedHouseholder(h, old, next);
+        if (unassigned) return unassigned;
         return await guardRecordReassignment(h, old, next);
       }
       return verdict(await h.inMyActiveCongregationByNameOrId(nul(old?.congregationId)), 'Other congregation');
@@ -1050,6 +1059,32 @@ async function guardRecordReassignment(h, old, next) {
   const fromOk = !nul(old.publisherPersonId) || (await publisherInGroup(h, gid, cong, old.publisherPersonId));
   const toOk = !nul(next.publisherPersonId) || (await publisherInGroup(h, gid, cong, next.publisherPersonId));
   return fromOk && toOk ? ok() : deny('A record can only be given between publishers of your own FS Group');
+}
+
+/** The stage of an Unassigned House Holder: a householder no publisher handles yet. */
+const UNASSIGNED_HH = 'UNASSIGNED_HH';
+
+/** Encodes and assigns Unassigned House Holders: an Overseer, Servant or Assistant of an FS Group of this congregation, or a congregation-wide manager. */
+async function mayEncodeUnassigned(h, cong) {
+  if (h.sa || h.canManageReportsAsCongregationRole(cong)) return true;
+  return h.actor.known && !h.grant.has && typeof h.actor.list === 'function' && (await slotGroupId(h, cong)) != null;
+}
+
+/**
+ * The rules of an Unassigned House Holder, on top of the usual ones: nothing is ever moved back into the list; it leaves the list (to Searching, Return Visit or
+ * Bible Study) only once it has a publisher; and while it is in the list only the FS Group officers (and the congregation-wide managers) give it to a publisher -
+ * nobody takes one for themselves. Returns a verdict when one of these decides, null when the usual rules apply.
+ */
+async function guardUnassignedHouseholder(h, old, next) {
+  const was = nul(old.pipelineStage) === UNASSIGNED_HH;
+  const is = nul(next.pipelineStage) === UNASSIGNED_HH;
+  if (!was && !is) return null;
+  if (!was && is) return deny('A record cannot be moved back to Unassigned House Holder');
+  if (was && !is && !nul(next.publisherPersonId)) return deny('Assign this House Holder to a publisher first, then move it');
+  if (nul(old.publisherPersonId) !== nul(next.publisherPersonId) && is) {
+    if (!(await mayEncodeUnassigned(h, nul(old.congregationId)))) return deny('Only the Overseer, Servant or Assistant of an FS Group assigns an Unassigned House Holder');
+  }
+  return null;
 }
 
 /** The FS Group the caller is an Overseer, Servant or Assistant of, in this congregation (read from the groups); null when none. */

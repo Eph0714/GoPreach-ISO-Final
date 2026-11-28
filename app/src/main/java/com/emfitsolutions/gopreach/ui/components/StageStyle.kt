@@ -12,6 +12,7 @@ fun PipelineStage.stageColor(): Color = when (this) {
     PipelineStage.BIBLE_STUDY -> Color(0xFF1565C0)
     PipelineStage.RETURN_VISIT -> Color(0xFF2E7D32)
     PipelineStage.SEARCHING -> Color.Unspecified
+    PipelineStage.UNASSIGNED_HH -> Color(0xFFE65100)
 }
 
 fun PipelineStage.stageWeight(): FontWeight = if (this == PipelineStage.BIBLE_STUDY) FontWeight.Bold else FontWeight.SemiBold

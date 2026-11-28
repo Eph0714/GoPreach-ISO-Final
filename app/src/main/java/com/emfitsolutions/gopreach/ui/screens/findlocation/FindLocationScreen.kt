@@ -118,6 +118,8 @@ data class FindLocationEnrollmentAccess(
     val isSuperAdmin: Boolean,
     val congregationId: String?,
     val groupId: String? = null,
+    /** An FS Group's Overseer, Servant or Assistant, or a congregation-wide manager: may add the place as an Unassigned House Holder. */
+    val canEncodeUnassigned: Boolean = false,
 ) {
     val canEnroll: Boolean get() = isSuperAdmin || !congregationId.isNullOrBlank()
 }
@@ -307,7 +309,11 @@ fun FindLocationScreen(
                         // offered to roles with no congregation to enroll
                         // into (see [FindLocationEnrollmentAccess]).
                         if (enrollmentAccess.canEnroll && enrolledTo == null) {
-                            PipelineStage.entries.forEach { stage ->
+                            // "Add to Unassigned HH" sits right after the Searching option, for the FS Group officers (and congregation-wide managers) only.
+                            val stages = PipelineStage.ministry.flatMap { s ->
+                                if (s == PipelineStage.SEARCHING && enrollmentAccess.canEncodeUnassigned) listOf(s, PipelineStage.UNASSIGNED_HH) else listOf(s)
+                            }
+                            stages.forEach { stage ->
                                 Button(
                                     onClick = {
                                         if (enrollmentAccess.isSuperAdmin) {
@@ -473,7 +479,8 @@ fun FindLocationScreen(
             // A Publisher owns what they enroll; anyone else creates the
             // record unassigned and picks a publisher in ASSIGN PUBLISHER —
             // never defaulting to themselves.
-            publisherPersonId = if (enrollmentAccess.isPublisher) currentPersonId else "",
+            // An Unassigned House Holder has no publisher yet: it is given to one later in Publisher Assignment.
+            publisherPersonId = if (enrollmentAccess.isPublisher && request.stage != PipelineStage.UNASSIGNED_HH) currentPersonId else "",
             congregationId = congregationId,
             currentPersonId = currentPersonId,
             stage = request.stage,
@@ -486,7 +493,7 @@ fun FindLocationScreen(
             initialCoordinates = CoordinatesValue(request.lat, request.lng),
             initialName = request.name,
             onUseExisting = { existing -> onOpenRecord(existing.pipelineStage, existing.id) },
-            assignablePublishers = if (enrollmentAccess.isPublisher) null else publishers,
+            assignablePublishers = if (enrollmentAccess.isPublisher || request.stage == PipelineStage.UNASSIGNED_HH) null else publishers,
         )
     }
 
@@ -583,11 +590,11 @@ private fun AssignToRecordDialog(
             ) {
                 Text("Coordinate: ${formatCoordinatesDms(lat, lng)}", style = MaterialTheme.typography.bodyMedium)
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    PipelineStage.entries.forEachIndexed { index, entry ->
+                    PipelineStage.ministry.forEachIndexed { index, entry ->
                         SegmentedButton(
                             selected = stage == entry,
                             onClick = { stage = entry },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = PipelineStage.entries.size),
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = PipelineStage.ministry.size),
                         ) { Text(entry.assignLabel()) }
                     }
                 }
@@ -625,12 +632,14 @@ private fun PipelineStage.assignLabel(): String = when (this) {
     PipelineStage.SEARCHING -> "Searching"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }
 
 private fun PipelineStage.enrollLabel(): String = when (this) {
     PipelineStage.SEARCHING -> "Enroll to Searching Record"
     PipelineStage.RETURN_VISIT -> "Enroll to Return Visit Record"
     PipelineStage.BIBLE_STUDY -> "Enroll to Bible Study Record"
+    PipelineStage.UNASSIGNED_HH -> "Add to Unassigned HH"
 }
 
 /** Super-Admin's "which congregation is this record for?" step before the

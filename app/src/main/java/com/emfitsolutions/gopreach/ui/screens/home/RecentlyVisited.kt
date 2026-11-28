@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MenuBook
@@ -329,18 +330,21 @@ private fun PipelineStage.cardIcon(): ImageVector = when (this) {
     PipelineStage.SEARCHING -> Icons.Rounded.Search
     PipelineStage.RETURN_VISIT -> Icons.Rounded.Autorenew
     PipelineStage.BIBLE_STUDY -> Icons.Rounded.MenuBook
+    PipelineStage.UNASSIGNED_HH -> Icons.Rounded.PersonSearch
 }
 
 private fun PipelineStage.cardColor(): Color = when (this) {
     PipelineStage.SEARCHING -> Color(0xFF00897B)
     PipelineStage.RETURN_VISIT -> Color(0xFF1E88E5)
     PipelineStage.BIBLE_STUDY -> Color(0xFF8E24AA)
+    PipelineStage.UNASSIGNED_HH -> Color(0xFFE65100)
 }
 
 private fun PipelineStage.cardLabel(): String = when (this) {
     PipelineStage.SEARCHING -> "Searching"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }
 
 @Composable

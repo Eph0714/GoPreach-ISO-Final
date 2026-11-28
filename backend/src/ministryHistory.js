@@ -16,7 +16,7 @@ const FIELDS = {
   spouse: 'Spouse', children: 'Children', ageYears: 'Age', language: 'Language', literaturePlace: 'Literature Place', religion: 'Religion',
   contact: 'Contact', notes: 'Notes', remarks: 'Remarks',
 };
-const STAGES = { SEARCHING: 'Searching', RETURN_VISIT: 'Return Visit', BIBLE_STUDY: 'Bible Study' };
+const STAGES = { SEARCHING: 'Searching', RETURN_VISIT: 'Return Visit', BIBLE_STUDY: 'Bible Study', UNASSIGNED_HH: 'Unassigned House Holder' };
 const stageLabel = (s) => STAGES[s] ?? 'Searching';
 const human = (s) => String(s ?? '').toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const show = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));

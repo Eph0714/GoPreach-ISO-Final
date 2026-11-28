@@ -10,6 +10,7 @@ fun PipelineStage.assignmentLabel(): String = when (this) {
     PipelineStage.SEARCHING -> "Interested Person"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned House Holder"
 }
 
 fun HouseholderAssignmentStatus.label(): String = when (this) {

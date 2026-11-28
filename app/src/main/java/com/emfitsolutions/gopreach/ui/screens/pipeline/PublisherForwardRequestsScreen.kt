@@ -181,6 +181,7 @@ private fun stageLabel(stage: PipelineStage): String = when (stage) {
     PipelineStage.SEARCHING -> "Searching"
     PipelineStage.RETURN_VISIT -> "Return Visit"
     PipelineStage.BIBLE_STUDY -> "Bible Study"
+    PipelineStage.UNASSIGNED_HH -> "Unassigned HH"
 }
 
 /** Barangay/City-Municipality/Province, comma-joined, skipping whichever of
