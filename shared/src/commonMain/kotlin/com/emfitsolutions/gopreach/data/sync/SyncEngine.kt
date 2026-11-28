@@ -13,6 +13,8 @@ import com.emfitsolutions.gopreach.data.remote.SyncApi
 import com.emfitsolutions.gopreach.data.remote.SyncTransportException
 import com.emfitsolutions.gopreach.platform.nowMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -41,6 +43,14 @@ class SyncEngine(
     /** Collections whose model keeps the document id in a field other than `id` (e.g. sharedLocations -> publisherPersonId). */
     private val idFieldByCollection: Map<String, String> = emptyMap(),
 ) {
+    /**
+     * Guards the download position. [pull] keeps the cursor in a local variable and writes it back after every page, so a reset made while a pull
+     * was running ([resetCursor] when the active congregation is saved at sign-in, [repullOnceFor], [claimCacheFor]) used to be overwritten by
+     * that pull a moment later - and rows the account could not read before were never fetched again (FS GROUP 5's Field Service Report
+     * showed 2 of its 14 publishers on the phone). A reset now waits for the running pull to finish, then applies to the next one.
+     */
+    private val cursorLock = Mutex()
+
     suspend fun syncOnce(): SyncReport {
         val up = flushOutbox()
         if (up.transportError != null) return up
@@ -98,7 +108,7 @@ class SyncEngine(
         return SyncReport(uploaded, rejected)
     }
 
-    suspend fun pull(): SyncReport {
+    suspend fun pull(): SyncReport = cursorLock.withLock {
         var downloaded = 0
         var cursor = readCursor()
         try {
@@ -111,9 +121,9 @@ class SyncEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncTransportException) {
-            return SyncReport(downloaded = downloaded, transportError = e.message)
+            return@withLock SyncReport(downloaded = downloaded, transportError = e.message)
         }
-        return SyncReport(downloaded = downloaded)
+        SyncReport(downloaded = downloaded)
     }
 
     /** Returns true if the change was written to the cache. */
@@ -166,7 +176,7 @@ class SyncEngine(
     }
 
     /** The next pull starts from the beginning (what this account may read changed, so rows skipped earlier must be fetched again). */
-    suspend fun resetCursor() = writeCursor(0L)
+    suspend fun resetCursor() = cursorLock.withLock { writeCursor(0L) }
 
     /**
      * Called at every sign-in. The local copy and the download position belong to ONE account: when a DIFFERENT person signs in on this device,
@@ -176,16 +186,16 @@ class SyncEngine(
      *  - the previous account's UNSENT changes are kept (flagged, visible under Sync Error with Retry / Discard) but are NOT uploaded under the new account's identity.
      * The first sign-in after an update only records the owner (nothing is removed). Returns true when a different account was detected.
      */
-    suspend fun claimCacheFor(personId: String): Boolean {
+    suspend fun claimCacheFor(personId: String): Boolean = cursorLock.withLock {
         val owner = cacheDao.get(META_COLLECTION, OWNER_DOC)?.payloadJson
-        if (owner == personId) return false
+        if (owner == personId) return@withLock false
         if (owner != null) {
             queueDao.getAllPending().forEach { queueDao.markPermanentFailure(it.id, "other-account: This change was made while another account was signed in, so it was not sent. Retry only if it is yours.") }
             cacheDao.deleteSyncedData()
             writeCursor(0L)
         }
         cacheDao.upsert(CachedDocumentEntity(META_COLLECTION, OWNER_DOC, personId, SyncState.SYNCED.name, nowMillis()))
-        return owner != null
+        owner != null
     }
 
     /**
@@ -193,11 +203,11 @@ class SyncEngine(
      * person's active congregation, so it skips that congregation's FS Groups and territories - and the cursor then moves past them for good (the Territory Map
      * showed one group and no boundaries). The marker lives in the cache, so a new install or a cleared app repeats the catch-up once and nothing more.
      */
-    suspend fun repullOnceFor(personId: String, congregationId: String?) {
+    suspend fun repullOnceFor(personId: String, congregationId: String?): Unit = cursorLock.withLock {
         // A Super Admin (or Circuit Overseer) has no active congregation but reads EVERY congregation: if another account signed in on this device before, the cursor already
         // moved past rows that account could not read (e.g. a congregation's publishers), so they too catch up once. The marker is per congregation, so a later change repeats it once.
         val marker = "repull:$personId:${congregationId ?: "ALL"}"
-        if (cacheDao.get(META_COLLECTION, marker) != null) return
+        if (cacheDao.get(META_COLLECTION, marker) != null) return@withLock
         writeCursor(0L)
         cacheDao.upsert(CachedDocumentEntity(META_COLLECTION, marker, "1", SyncState.SYNCED.name, nowMillis()))
     }
@@ -217,6 +227,7 @@ class SyncEngine(
         const val EPOCH_DOC = "cursorEpoch"
         const val OWNER_DOC = "cacheOwner"
         /** 4: temporary passwords are no longer sent to most accounts; every device downloads once more so an older copy that still holds one is replaced. */
-        const val CURSOR_EPOCH = "4"
+        /** 5: a reset lost to a running pull (see [cursorLock]) left devices without older rows (most of an FS Group's publishers); every device downloads once more. */
+        const val CURSOR_EPOCH = "5"
     }
 }

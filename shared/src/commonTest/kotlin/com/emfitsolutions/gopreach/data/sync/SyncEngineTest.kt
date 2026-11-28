@@ -17,6 +17,7 @@ import com.emfitsolutions.gopreach.data.remote.WatchChange
 import com.emfitsolutions.gopreach.data.remote.WatchResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -209,6 +210,27 @@ class SyncEngineTest {
         queue.retryPermanentFailure(kept.id)
         engine.flushOutbox()
         assertEquals(1, api.pushed.size, "the person can still choose Retry")
+    }
+
+    @Test fun aResetDuringARunningDownloadIsNotLost() = runTest {
+        // The sign-in saves the active congregation and resets the cursor while the first download (made before the server knew it) is still running.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slowApi = object : SyncApi by api {
+            override suspend fun pull(since: Long, collections: List<String>?, limit: Int): PullPage {
+                api.pullSince += since
+                if (api.pullSince.size == 1) { gate.await(); return PullPage(cursor = 3800) }
+                return PullPage(cursor = since)
+            }
+        }
+        val e = SyncEngine(slowApi, cache, queue)
+        val running = launch { e.pull() }
+        kotlinx.coroutines.yield()
+        val reset = launch { e.resetCursor() }
+        kotlinx.coroutines.yield()
+        gate.complete(Unit)
+        running.join(); reset.join()
+        e.pull()
+        assertEquals(0L, api.pullSince.last(), "the next download starts from the beginning, so the rows hidden from the first one arrive")
     }
 
     @Test fun waitingForTheChangeFeedSaysWhetherToPull() = runTest {
