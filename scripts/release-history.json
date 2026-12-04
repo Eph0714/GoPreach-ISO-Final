@@ -746,6 +746,14 @@
     "date": "2026-12-04",
     "notes": "New: My Householder Records shows your own Searching, Return Visit and Bible Study records with a summary, search, filters and selection. FS Group Overseers, Servants and Assistants get Group Householder Records for their own FS Group, publisher by publisher. Export or print as PDF or Excel: all records, selected publishers, selected householders or filtered records, with or without visit records. Exports only include records you are allowed to see. Also: Choose Image from the gallery when adding a householder photo.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.61",
+    "versionCode": 294,
+    "date": "2026-12-04",
+    "notes": "New: Coordinate is now the first tab and where the app opens after sign-in. Capture a householder location with the camera, a gallery picture, your GPS position or by typing it, then Add to Householder Record, Save Location or Use Location Only; Copy, Explore, Navigate and Attach to an existing record are in the menu. Saved Locations can be searched and edited. Fixed: the first sign-in no longer says \"Server temporarily unavailable\".",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
