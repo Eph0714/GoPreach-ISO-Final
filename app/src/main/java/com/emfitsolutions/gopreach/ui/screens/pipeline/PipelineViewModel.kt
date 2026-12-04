@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.emfitsolutions.gopreach.data.location.LatLng
 import com.emfitsolutions.gopreach.data.location.LocationTracker
+import com.emfitsolutions.gopreach.data.location.addressLevelsAt
 import com.emfitsolutions.gopreach.data.model.Congregation
 import com.emfitsolutions.gopreach.data.model.ForwardRequest
 import com.emfitsolutions.gopreach.data.model.ForwardRequestStatus
@@ -208,10 +209,7 @@ class PipelineViewModel(
      * selection) if the geocoder had nothing at all, so the caller can
      * leave whatever the publisher already picked untouched. */
     suspend fun resolveAddressLevels(lat: Double, lng: Double): PhilippineAddressSelection? = runCatching {
-        val geocoded = locationTracker.reverseGeocodeAddress(lat, lng)
-        Log.d("AddressDetect", "geocoder($lat, $lng) -> $geocoded")
-        if (geocoded == null) return@runCatching null
-        philippineLocationRepository.resolveFromGeocode(geocoded).toSelection().also { Log.d("AddressDetect", "PSGC match -> $it") }
+        philippineLocationRepository.addressLevelsAt(locationTracker, lat, lng).also { Log.d("AddressDetect", "PSGC match -> $it") }
     }.onFailure { Log.e("AddressDetect", "address detection failed", it) }.getOrNull()
 
     /** Every record this publisher owns at [stage], active-only unless

@@ -133,6 +133,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -161,6 +162,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.PeopleAlt
 import androidx.compose.material.icons.rounded.Person
@@ -263,6 +265,9 @@ import androidx.compose.ui.window.DialogProperties
 fun PublisherHomeScreen(
     onSwitchToAdmin: (() -> Unit)?,
     onNavigate: (String) -> Unit,
+    // Who may add a captured coordinate to which Ministry list (the same rules as the Capture Coordinate screen).
+    captureEnrollmentAccess: com.emfitsolutions.gopreach.ui.screens.findlocation.FindLocationEnrollmentAccess =
+        com.emfitsolutions.gopreach.ui.screens.findlocation.FindLocationEnrollmentAccess(isPublisher = false, isSuperAdmin = false, congregationId = null),
     // Super-Admin / Admin — lets the Credit Hours form's empty state link
     // straight to category management; Publishers get a "contact an
     // administrator" message instead.
@@ -407,15 +412,17 @@ fun PublisherHomeScreen(
     val sidePanelTiles = remember(moduleLayout, tilesById) { moduleLayout.sidePanelModules().mapNotNull { tilesById[it] } }
 
     androidx.compose.runtime.SideEffect { com.emfitsolutions.gopreach.ui.components.AdminTabsStore.allowed = emptySet() }
-    // Main Form tabs: 0 = My Planner, 1 = Territory Map, 2 = Ministry (Searching / Return Visit / Bible Study).
-    var mainTab by rememberSaveable { mutableStateOf(0) }
+    // Main Form tabs (see [MainTab]). Coordinate is the first tab and where the Main Form opens after sign-in or app start; anything
+    // opened from here (a notification, a record, a module) still opens on top of it, and Back returns to the tab it was opened from.
+    var mainTab by rememberSaveable { mutableStateOf(MainTab.COORDINATE) }
     var ministryStage by rememberSaveable { mutableStateOf(0) }
     // Whose records: 0 My (default), 1 My FS Group, 2 Congregation.
     var ministryScope by rememberSaveable { mutableStateOf(0) }
     // The recycle-bin icon: also list the records that were moved to Inactive.
     var ministryShowInactive by rememberSaveable { mutableStateOf(false) }
     val mainScroll = rememberScrollState()
-    BackHandler(enabled = mainTab != 0) { mainTab = 0 }
+    val coordinateScroll = rememberScrollState()
+    BackHandler(enabled = mainTab != MainTab.COORDINATE) { mainTab = MainTab.COORDINATE }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
@@ -458,7 +465,7 @@ fun PublisherHomeScreen(
         drawerState = drawerState,
         // On the Territory Map tab a drag belongs to the map (pan / rotate), so the swipe-to-open gesture is off there; the menu button still opens
         // the panel, and an open panel can still be swiped shut.
-        gesturesEnabled = mainTab != 1 || drawerState.isOpen,
+        gesturesEnabled = mainTab != MainTab.TERRITORY || drawerState.isOpen,
         drawerContent = {
             SidePanelDrawerContent(
                 tiles = sidePanelTiles,
@@ -479,11 +486,19 @@ fun PublisherHomeScreen(
     // remains reachable from the Side Panel exactly as before, this only
     // removes the second, redundant path to them. No more weight(1f) split
     // with a bottom bar below it — the scrolling content is the whole screen.
-    // Only My Planner scrolls as a page; the Territory Map and Ministry tabs fill the space under the tabs themselves.
-    Column(modifier = Modifier.fillMaxSize().then(if (mainTab == 0) Modifier.verticalScroll(mainScroll) else Modifier)) {
+    // My Planner and Coordinate scroll as a page (each keeps its own place); the Territory Map and Ministry tabs fill the space under the tabs themselves.
+    Column(
+        modifier = Modifier.fillMaxSize().then(
+            when (mainTab) {
+                MainTab.PLANNER -> Modifier.verticalScroll(mainScroll)
+                MainTab.COORDINATE -> Modifier.verticalScroll(coordinateScroll)
+                else -> Modifier
+            },
+        ),
+    ) {
             com.emfitsolutions.gopreach.ui.components.AlarmRingingBanner()
             com.emfitsolutions.gopreach.ui.components.OfflineSessionBanner()
-            if (mainTab == 0 || mainTab == 3) PublisherWelcomeHeader(
+            if (mainTab == MainTab.PLANNER || mainTab == MainTab.WEATHER || mainTab == MainTab.COORDINATE) PublisherWelcomeHeader(
                 weatherFooter = { com.emfitsolutions.gopreach.ui.screens.weather.WeatherSummaryLine(currentPersonId, onClick = { onNavigate(Destinations.WEATHER) }) },
                 greetingName = session.person?.firstName?.takeIf { it.isNotBlank() } ?: "there",
                 fullName = session.person?.fullName ?: "—",
@@ -510,17 +525,27 @@ fun PublisherHomeScreen(
                     })
                 },
                 onSignOut = viewModel::signOut,
-                compact = mainTab != 0,
+                compact = mainTab != MainTab.PLANNER,
             )
 
-            if (mainTab == 0 || mainTab == 3) PublisherMainTabs(selected = mainTab, onSelect = { mainTab = it }, showFieldServiceRecord = showFieldServiceRecord)
+            if (mainTab == MainTab.PLANNER || mainTab == MainTab.WEATHER || mainTab == MainTab.COORDINATE) PublisherMainTabs(selected = mainTab, onSelect = { mainTab = it }, showFieldServiceRecord = showFieldServiceRecord)
+
+            // "Coordinate" tab (the first, and the landing tab): capture the GPS position, see its accuracy and Province / Municipality /
+            // Barangay, save it or use it, add it to Searching / Return Visit / Bible Study / Unassigned HH, and manage Saved Locations.
+            if (mainTab == MainTab.COORDINATE) com.emfitsolutions.gopreach.ui.screens.findlocation.CoordinateCaptureContent(
+                currentPersonId = currentPersonId,
+                enrollmentAccess = captureEnrollmentAccess,
+                onLookAround = { lat, lng -> onNavigate(Destinations.territoryMapFocusedOn(lat, lng, "Captured location")) },
+                onOpenRecord = { stage, id -> onNavigate(com.emfitsolutions.gopreach.ui.screens.pipeline.ministryRecordRoute(stage, id)) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding(),
+            )
 
             // "Territory Map" tab: the same screen and the same scope/role restrictions the Territory Map route uses for a Publisher
             // (own congregation only, view-only).
-            if (mainTab == 1) Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (mainTab == MainTab.TERRITORY) Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 // A full-screen form of its own, like Ministry: a back bar, then the map (the planner header and tab strip are not shown here).
                 Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { mainTab = 0 }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = { mainTab = MainTab.COORDINATE }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                     Text("Territory Map", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth().consumeWindowInsets(WindowInsets.statusBars)) {
@@ -528,16 +553,16 @@ fun PublisherHomeScreen(
                         fixedCongregationId = ownPublisherAssignment?.congregationId,
                         currentPersonId = currentPersonId,
                         embedded = true,
-                        onBack = { mainTab = 0 },
+                        onBack = { mainTab = MainTab.COORDINATE },
                     )
                 }
             }
 
             // "Ministry" tab: pick Searching / Return Visit / Bible Study, then manage that list (same screen and rules as the modules).
-            if (mainTab == 2) Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (mainTab == MainTab.MINISTRY) Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 // A full-screen form of its own: a back bar, the three tabs, then the list (the planner header and tab strip are not shown here).
                 Row(modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { mainTab = 0 }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = { mainTab = MainTab.COORDINATE }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
                     Text("Ministry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
                 MinistrySubTabs(ministryStage) { ministryStage = it; ministryScope = 0 }
@@ -583,27 +608,27 @@ fun PublisherHomeScreen(
                             showInactive = ministryShowInactive,
                             onShowInactiveChange = { ministryShowInactive = it },
                             onOpenMap = { lat, lng, name -> onNavigate(Destinations.territoryMapFocusedOn(lat, lng, name)) },
-                            onBack = { mainTab = 0 },
+                            onBack = { mainTab = MainTab.COORDINATE },
                         )
                     }
                 }
             }
 
             // "Weather" tab: the same screen as the Weather route; territory places limited to the publisher's own congregation.
-            if (mainTab == 3) Box(modifier = Modifier.weight(1f).fillMaxWidth().consumeWindowInsets(WindowInsets.statusBars)) {
+            if (mainTab == MainTab.WEATHER) Box(modifier = Modifier.weight(1f).fillMaxWidth().consumeWindowInsets(WindowInsets.statusBars)) {
                 com.emfitsolutions.gopreach.ui.screens.weather.WeatherScreen(
                     personId = currentPersonId,
                     territoryScope = com.emfitsolutions.gopreach.ui.screens.weather.TerritoryWeatherScope(
                         congregationId = ownPublisherAssignment?.congregationId,
                         allCongregations = false,
                     ),
-                    onBack = { mainTab = 0 },
+                    onBack = { mainTab = MainTab.COORDINATE },
                     embedded = true,
                 )
             }
 
             // "Field Service Record" tab: the Field Service Report of the Admin App (same fields, validation and totals), limited to the people of this FS Group.
-            if (mainTab == 4 && mySlotGroup != null) Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (mainTab == MainTab.FIELD_SERVICE && mySlotGroup != null) Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 com.emfitsolutions.gopreach.ui.screens.fieldservicereport.FieldServiceReportScreen(
                     fixedCongregationId = mySlotGroup.congregationId,
                     currentPersonId = currentPersonId,
@@ -617,11 +642,11 @@ fun PublisherHomeScreen(
                     canSendToCircuit = false,
                     canManageLocks = false,
                     onOpenSnapshots = { onNavigate(Destinations.MONTHLY_SNAPSHOTS) },
-                    onBack = { mainTab = 0 },
+                    onBack = { mainTab = MainTab.COORDINATE },
                 )
             }
 
-            if (mainTab == 0) Column(
+            if (mainTab == MainTab.PLANNER) Column(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -633,23 +658,7 @@ fun PublisherHomeScreen(
                 // header above (see PublisherWelcomeHeader), and the header's
                 // own Online/Offline status caption already covers what
                 // SyncStatusIndicator showed here.
-                // "Capture Coordinate" (was Find Location in the side panel) — a search box
-                // at the top of My Planner; tapping it opens the same Find Location screen.
-                androidx.compose.material3.Surface(
-                    onClick = { onNavigate(Destinations.FIND_LOCATION) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Navigation, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(12.dp))
-                        Text("Capture Coordinate", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                // Capture Coordinate is the Coordinate tab now (the first tab), so My Planner no longer carries its own bar for it.
                 if (currentPersonId.isNotBlank()) {
                     // "Merge the Dashboard and My Planner" — one unified card:
                     // header (today's date, reporting period, Planner Sections
@@ -946,30 +955,41 @@ fun PublisherHomeScreen(
     }
 }
 
-private data class MainTabSpec(val label: String, val icon: ImageVector, val color: Color)
+/** The Main Form's tabs. The numbers are what a rotation or process restore remembers, so they never change; the strip's order is set in [PublisherMainTabs]. */
+private object MainTab {
+    const val PLANNER = 0
+    const val TERRITORY = 1
+    const val MINISTRY = 2
+    const val WEATHER = 3
+    const val FIELD_SERVICE = 4
+    const val COORDINATE = 5
+}
 
-/** The Main Form's four tabs, each with its own colour (planner blue, map green, ministry violet, weather amber): an icon over a label, the open tab filled with a soft tint and underlined in its colour, a thin line between
- * the tabs and another under the whole strip, so the tabs read as buttons rather than plain text. */
+private data class MainTabSpec(val id: Int, val label: String, val icon: ImageVector, val color: Color)
+
+/** The Main Form's tabs, each with its own colour (coordinate teal, planner blue, map green, ministry violet, weather amber): an icon over a label, the open tab filled with a soft tint and underlined in its colour, a thin line between
+ * the tabs and another under the whole strip, so the tabs read as buttons rather than plain text. Coordinate comes first. */
 @Composable
 private fun PublisherMainTabs(selected: Int, onSelect: (Int) -> Unit, showFieldServiceRecord: Boolean = false) {
     val tabs = listOf(
-        MainTabSpec("My Planner", Icons.Rounded.CalendarMonth, Color(0xFF1E6FD9)),
-        MainTabSpec("Territory Map", Icons.Rounded.Map, Color(0xFF2E8B57)),
-        MainTabSpec("Ministry", Icons.Rounded.PeopleAlt, Color(0xFF7E57C2)),
-        MainTabSpec("Weather", Icons.Rounded.WbSunny, Color(0xFFE39A00)),
-    ) + if (showFieldServiceRecord) listOf(MainTabSpec("Field Service Record", Icons.Rounded.Assignment, Color(0xFF00897B))) else emptyList()
+        MainTabSpec(MainTab.COORDINATE, "Coordinate", Icons.Rounded.SatelliteAlt, Color(0xFF00838F)),
+        MainTabSpec(MainTab.PLANNER, "My Planner", Icons.Rounded.CalendarMonth, Color(0xFF1E6FD9)),
+        MainTabSpec(MainTab.TERRITORY, "Territory Map", Icons.Rounded.Map, Color(0xFF2E8B57)),
+        MainTabSpec(MainTab.MINISTRY, "Ministry", Icons.Rounded.PeopleAlt, Color(0xFF7E57C2)),
+        MainTabSpec(MainTab.WEATHER, "Weather", Icons.Rounded.WbSunny, Color(0xFFE39A00)),
+    ) + if (showFieldServiceRecord) listOf(MainTabSpec(MainTab.FIELD_SERVICE, "Field Service Record", Icons.Rounded.Assignment, Color(0xFF00897B))) else emptyList()
     val line = MaterialTheme.colorScheme.outlineVariant
     androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
         Column {
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 tabs.forEachIndexed { index, tab ->
-                    val isSelected = selected == index
+                    val isSelected = selected == tab.id
                     if (index > 0) Box(modifier = Modifier.width(1.dp).fillMaxHeight().padding(vertical = 10.dp).background(line))
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .background(if (isSelected) tab.color.copy(alpha = 0.12f) else Color.Transparent)
-                            .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(index) })
+                            .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(tab.id) })
                             .padding(top = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -978,8 +998,8 @@ private fun PublisherMainTabs(selected: Int, onSelect: (Int) -> Unit, showFieldS
                         Box(modifier = Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
                         Text(
                             tab.label,
-                            fontSize = if (tabs.size > 4) 10.sp else 12.sp,
-                            lineHeight = if (tabs.size > 4) 12.sp else 14.sp,
+                            fontSize = if (tabs.size > 5) 10.sp else 11.sp,
+                            lineHeight = if (tabs.size > 5) 12.sp else 13.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) tab.color else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,

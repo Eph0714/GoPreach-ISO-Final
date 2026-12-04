@@ -837,6 +837,9 @@ internal fun PipelinePersonDialog(
     initialCoordinates: CoordinatesValue? = null,
     /** Name read from a Find Location picture; prefills a brand-new record only (the duplicate check runs on it like any typed name). */
     initialName: String? = null,
+    /** Coordinate tab hand-off: the Province / Municipality / Barangay already found for [initialCoordinates], so a brand-new record
+     * opens with them filled in even offline (the form still looks them up again itself). Ignored when editing. */
+    initialAddress: com.emfitsolutions.gopreach.data.repository.PhilippineAddressSelection? = null,
     /** Non-null shows the "ASSIGN PUBLISHER" picker (an authorized non-
      * Publisher creating a record); null means the record is simply owned by
      * [publisherPersonId] as before, with no assignment step. */
@@ -854,9 +857,10 @@ internal fun PipelinePersonDialog(
     var isSubmitted by remember { mutableStateOf(false) }
     var locationDetection by remember { mutableStateOf(LocationDetection.NONE) }
     var connectivityRetried by remember { mutableStateOf(false) }
-    var province by remember { mutableStateOf(existingPerson?.province) }
-    var cityMunicipality by remember { mutableStateOf(existingPerson?.cityMunicipality) }
-    var barangay by remember { mutableStateOf(existingPerson?.barangay) }
+    val handedAddress = initialAddress.takeIf { existingPerson == null }
+    var province by remember { mutableStateOf(existingPerson?.province ?: handedAddress?.province) }
+    var cityMunicipality by remember { mutableStateOf(existingPerson?.cityMunicipality ?: handedAddress?.cityMunicipality) }
+    var barangay by remember { mutableStateOf(existingPerson?.barangay ?: handedAddress?.barangay) }
     var children by remember { mutableStateOf(existingPerson?.children.orEmpty()) }
     var religion by remember { mutableStateOf(existingPerson?.religion.orEmpty()) }
     var ageText by remember { mutableStateOf(existingPerson?.ageYears?.toString().orEmpty()) }

@@ -2,6 +2,7 @@
 
 import com.emfitsolutions.gopreach.data.location.AndroidLocationTracker
 import com.emfitsolutions.gopreach.data.location.LocationTracker
+import com.emfitsolutions.gopreach.data.location.addressLevelsAt
 import com.emfitsolutions.gopreach.data.repository.AnnouncementRepository
 import com.emfitsolutions.gopreach.data.repository.CoDocumentsRepository
 import com.emfitsolutions.gopreach.ui.screens.circuit.AdminCoFilesViewModel
@@ -176,6 +177,7 @@ import com.emfitsolutions.gopreach.ui.screens.enrollment.MinisterialServantEnrol
 import com.emfitsolutions.gopreach.ui.screens.enrollment.PublisherEnrollmentViewModel
 import com.emfitsolutions.gopreach.ui.screens.fieldservicereport.FieldServiceReportViewModel
 import com.emfitsolutions.gopreach.ui.screens.findlocation.FindLocationViewModel
+import com.emfitsolutions.gopreach.ui.screens.coordinate.CoordinateCaptureViewModel
 import com.emfitsolutions.gopreach.ui.screens.weather.WeatherViewModel
 import com.emfitsolutions.gopreach.ui.screens.weather.WeatherSummaryViewModel
 import com.emfitsolutions.gopreach.data.weather.OpenMeteoWeatherService
@@ -510,6 +512,13 @@ val appModule = module {
     viewModelOf(::PublisherEnrollmentViewModel)
     viewModelOf(::FieldServiceReportViewModel)
     viewModelOf(::FindLocationViewModel)
+    // The Coordinate tab: the same GPS and address lookup the Householder forms use.
+    factory<com.emfitsolutions.gopreach.ui.screens.coordinate.CoordinateAddressResolver> {
+        val tracker = get<LocationTracker>()
+        val places = get<PhilippineLocationRepository>()
+        com.emfitsolutions.gopreach.ui.screens.coordinate.CoordinateAddressResolver { lat, lng -> places.addressLevelsAt(tracker, lat, lng) }
+    }
+    viewModelOf(::CoordinateCaptureViewModel)
     viewModelOf(::WeatherViewModel)
     viewModelOf(::VoiceNotesViewModel)
     viewModelOf(::WeatherSummaryViewModel)

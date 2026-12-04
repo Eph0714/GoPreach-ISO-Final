@@ -176,7 +176,17 @@ class AuthRepository(
     suspend fun removePasskey(id: String): Boolean = runCatching { auth.passkeyDelete(id) }.getOrDefault(false)
 
     private suspend fun signInInternal(username: String, password: String, endOtherSession: Boolean, approval: LoginRequestTicket? = null): AuthResult {
-        val person = findPersonByUsername(username)
+        // The first request after the server has been idle can reach it while it is still starting up: try the lookup once more
+        // before reporting "Server temporarily unavailable" (the second try used to succeed when the person tapped Sign in again).
+        val person = try {
+            findPersonByUsername(username)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "User lookup failed, retrying once: ${e::class.simpleName}")
+            kotlinx.coroutines.delay(1_500)
+            findPersonByUsername(username)
+        }
         Log.d(TAG, "User found: ${person != null}")
         if (person == null) return AuthResult.Error("Invalid username or password.")
         // Spec §9: a deactivated/suspended account must never sign in again,

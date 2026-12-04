@@ -75,7 +75,12 @@ private data class ImageReading(val candidates: List<CoordinateCandidate>, val r
  * there) and is never saved here. A picture with nothing usable says so; no coordinate is ever invented.
  */
 @Composable
-fun CoordinateImageCapture(onPicked: (CoordinateCandidate, String?) -> Unit, modifier: Modifier = Modifier) {
+fun CoordinateImageCapture(
+    onPicked: (CoordinateCandidate, String?) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Draws the two choices; gets "open the camera" and "choose a picture" and whether a picture is being read. Defaults to the two buttons. */
+    buttons: (@Composable (camera: () -> Unit, gallery: () -> Unit, busy: Boolean) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = org.koin.compose.koinInject<com.emfitsolutions.gopreach.data.remote.SyncApi>()
@@ -113,21 +118,26 @@ fun CoordinateImageCapture(onPicked: (CoordinateCandidate, String?) -> Unit, mod
     }
     val requestCamera = rememberPermissionRequester { granted -> if (granted) launchCamera() else permissionDenied = true }
 
+    val openCamera: () -> Unit = {
+        if (!busy) {
+            permissionDenied = false
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
+            else requestCamera.launch(AppPermission.CAMERA)
+        }
+    }
+    val openGallery: () -> Unit = { if (!busy) pickImage.launch("image/*") }
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (buttons != null) buttons(openCamera, openGallery, busy) else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 enabled = !busy,
                 modifier = Modifier.weight(1f),
-                onClick = {
-                    permissionDenied = false
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
-                    else requestCamera.launch(AppPermission.CAMERA)
-                },
+                onClick = openCamera,
             ) {
                 Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
                 Text("Capture Coordinate")
             }
-            OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), onClick = { pickImage.launch("image/*") }) {
+            OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), onClick = openGallery) {
                 Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
                 Text("Choose Image")
             }

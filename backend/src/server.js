@@ -10,9 +10,30 @@ import { smtpMailer } from './loginApproval.js';
 let store = null;
 let dbStatus = 'connecting';
 
+/**
+ * Hostinger stops an idle app and starts it again on the next request, so the first request after a quiet spell (usually someone
+ * signing in) arrives while the database is still connecting. It used to fail at once ("Server temporarily unavailable" on the phone,
+ * fine on the second try); now it waits for the connection, up to STARTUP_WAIT_MS (below the app's 15-second sign-in limit).
+ */
+const STARTUP_WAIT_MS = 12_000;
+let connectedWaiters = [];
+function whenConnected(ms) {
+  if (store) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => { connectedWaiters = connectedWaiters.filter((w) => w !== done); resolve(); }, ms);
+    connectedWaiters.push(done);
+  });
+}
+
 const lazyStore = new Proxy({}, {
-  get(_t, prop) {
-    return (...args) => {
+  get(target, prop) {
+    // app.js wraps transaction (to wake the change feed after each save) by assigning onto this object: that wrapper must be the one
+    // returned, or saves never wake waiting phones and they only notice changes on the 3-second fallback check.
+    if (Object.hasOwn(target, prop)) return target[prop];
+    if (prop === 'then') return undefined; // not a promise: `await lazyStore` must not call into the database
+    return async (...args) => {
+      if (!store) await whenConnected(STARTUP_WAIT_MS);
       if (!store) throw Object.assign(new Error('Database not connected'), { code: 'DB_NOT_CONNECTED' });
       return store[prop](...args);
     };
@@ -24,6 +45,9 @@ async function connect() {
     store = await createStore();
     dbStatus = 'ok';
     console.log('Database connected.');
+    const waiting = connectedWaiters;
+    connectedWaiters = [];
+    for (const wake of waiting) wake();
   } catch (e) {
     store = null;
     dbStatus = `error: ${e.code ?? e.name ?? 'unknown'}`;

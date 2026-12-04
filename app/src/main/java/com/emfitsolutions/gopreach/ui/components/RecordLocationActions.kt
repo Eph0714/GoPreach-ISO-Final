@@ -118,7 +118,7 @@ fun RecordLocationCompact(lat: Double, lng: Double, name: String?, modifier: Mod
     }
 }
 
-private fun copyCoordinates(context: Context, lat: Double, lng: Double) {
+internal fun copyCoordinates(context: Context, lat: Double, lng: Double) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("Coordinates", coordinateText(lat, lng)))
     Toast.makeText(context, "Coordinates copied", Toast.LENGTH_SHORT).show()

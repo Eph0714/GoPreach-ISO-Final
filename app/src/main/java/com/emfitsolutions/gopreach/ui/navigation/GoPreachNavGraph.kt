@@ -135,6 +135,19 @@ fun GoPreachNavGraph(
     // Admin-track role: an Elder who is also a Pioneer still shares their own location and has their own Publisher records.
     val ownPublisherAssignment = session.publisherAssignment
 
+    // Capture Coordinate (the Find Location screen and the Publisher's Coordinate tab): who may enroll a found coordinate, and how.
+    // Publisher: enrolls to themselves. Admin-track roles (own congregation, or a Regular Elder's own group's congregation): enroll then
+    // ASSIGN PUBLISHER. Super-Admin: picks a congregation first.
+    val captureEnrollmentAccess = FindLocationEnrollmentAccess(
+        isPublisher = ownPublisherAssignment != null,
+        isSuperAdmin = AdminRole.SUPER_ADMIN in heldRoles,
+        congregationId = ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId,
+        groupId = ownGroupAssignment?.groupId,
+        // Unassigned House Holders are encoded by an FS Group's Overseer, Servant or Assistant (and the congregation-wide managers).
+        canEncodeUnassigned = heldRoles anyIn setOf(AdminRole.SUPER_ADMIN, AdminRole.ADMIN_PER_CONGREGATION, AdminRole.COORDINATOR_ELDER, AdminRole.SERVICE_OVERSEER, AdminRole.SECRETARY) ||
+            com.emfitsolutions.gopreach.ui.screens.groupmodules.officerSlotOf(currentPersonId, ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId, session.groups) != null,
+    )
+
     val targetRoute = when {
         session.isLoading -> null
         !session.isSignedIn -> Destinations.LOGIN
@@ -318,6 +331,7 @@ fun GoPreachNavGraph(
                 // See ADMIN_HOME's own onSwitchToPublisher comment — retired
                 // the same way, for the same reason.
                 onSwitchToAdmin = null,
+                captureEnrollmentAccess = captureEnrollmentAccess,
                 onNavigate = { route -> navController.navigate(route) },
                 canManageCreditHourCategories = canManageCreditHourCategories,
             )
@@ -1043,26 +1057,9 @@ fun GoPreachNavGraph(
             // Map's existing focus-on-a-coordinate view and never creates a record.
             FindLocationScreen(
                 currentPersonId = currentPersonId,
-                enrollmentAccess = FindLocationEnrollmentAccess(
-                    isPublisher = ownPublisherAssignment != null,
-                    isSuperAdmin = AdminRole.SUPER_ADMIN in heldRoles,
-                    congregationId = ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId,
-                    groupId = ownGroupAssignment?.groupId,
-                    // Unassigned House Holders are encoded by an FS Group's Overseer, Servant or Assistant (and the congregation-wide managers).
-                    canEncodeUnassigned = heldRoles anyIn setOf(AdminRole.SUPER_ADMIN, AdminRole.ADMIN_PER_CONGREGATION, AdminRole.COORDINATOR_ELDER, AdminRole.SERVICE_OVERSEER, AdminRole.SECRETARY) ||
-                        com.emfitsolutions.gopreach.ui.screens.groupmodules.officerSlotOf(currentPersonId, ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId, session.groups) != null,
-                ),
+                enrollmentAccess = captureEnrollmentAccess,
                 onLookAround = { lat, lng -> navController.navigate(Destinations.territoryMapFocusedOn(lat, lng, "Found location")) },
-                onOpenRecord = { stage, id ->
-                    navController.navigate(
-                        when (stage) {
-                            com.emfitsolutions.gopreach.data.model.PipelineStage.BIBLE_STUDY -> Destinations.bibleStudyPerson(id)
-                            com.emfitsolutions.gopreach.data.model.PipelineStage.RETURN_VISIT -> Destinations.returnVisitPerson(id)
-                            com.emfitsolutions.gopreach.data.model.PipelineStage.SEARCHING -> Destinations.searchingPerson(id)
-                            com.emfitsolutions.gopreach.data.model.PipelineStage.UNASSIGNED_HH -> { com.emfitsolutions.gopreach.ui.screens.pipeline.PublisherAssignmentPreset.set(id); Destinations.PUBLISHER_ASSIGNMENT }
-                        },
-                    )
-                },
+                onOpenRecord = { stage, id -> navController.navigate(com.emfitsolutions.gopreach.ui.screens.pipeline.ministryRecordRoute(stage, id)) },
                 onBack = { navController.popBackStack() },
             )
         }

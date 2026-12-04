@@ -77,6 +77,13 @@ class FindLocationViewModel(
         }
     }
 
+    /** Changes only the remarks of one of the person's own saved locations; the coordinate and the owner stay as they were. */
+    fun updateSavedLocation(location: SavedLocation, remarks: String) {
+        val trimmed = remarks.trim()
+        if (trimmed.isBlank() || location.id.isBlank()) return
+        viewModelScope.launch { savedLocationRepository.save(location.copy(remarks = trimmed)) }
+    }
+
     fun deleteSavedLocation(id: String) {
         viewModelScope.launch { savedLocationRepository.delete(id) }
     }
