@@ -738,6 +738,14 @@
     "date": "2026-11-28",
     "notes": "New: Unassigned House Holder (Unassigned HH). FS Group Overseers, Servants and Assistants can add a householder with only a name (Capture Coordinate: 'Add to Unassigned HH', or Publisher Assignment > Unassigned HH), give it to a publisher, and once assigned move it to Searching, Return Visit or Bible Study.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.60",
+    "versionCode": 293,
+    "date": "2026-12-04",
+    "notes": "New: My Householder Records shows your own Searching, Return Visit and Bible Study records with a summary, search, filters and selection. FS Group Overseers, Servants and Assistants get Group Householder Records for their own FS Group, publisher by publisher. Export or print as PDF or Excel: all records, selected publishers, selected householders or filtered records, with or without visit records. Exports only include records you are allowed to see. Also: Choose Image from the gallery when adding a householder photo.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
