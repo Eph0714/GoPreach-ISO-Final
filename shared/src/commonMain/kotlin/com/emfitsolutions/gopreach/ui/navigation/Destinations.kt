@@ -216,6 +216,9 @@ object Destinations {
     // "My Bible Text Record" module — every Publisher's personal Bible-
     // reference organizer.
     const val MY_BIBLE_TEXT_RECORD = "my_bible_text_record"
+    // Householder Records Access: a publisher's own records, and an FS Group officer's group records (read-only, with exports).
+    const val MY_HOUSEHOLDER_RECORDS = "my_householder_records"
+    const val GROUP_HOUSEHOLDER_RECORDS = "group_householder_records"
     const val MONTHLY_REPORT = "monthly_report"
     // My Planner → Send Report: "My Planner's selected Month/Year controls
     // the initial Monthly Report month" — the same optional-query-arg shape
@@ -356,7 +359,7 @@ private val motherForms: Set<String> = setOf(
     Destinations.PUBLISHER_ANNOUNCEMENTS, Destinations.MEETING_ASSIGNMENTS, Destinations.MY_ASSIGNMENTS, Destinations.PUBLISHER_MEETING_ASSIGNMENTS,
     Destinations.SEARCHING_ROUTE, Destinations.RETURN_VISIT_ROUTE, Destinations.BIBLE_STUDY_ROUTE, Destinations.MONTHLY_REPORT_ROUTE, Destinations.FORWARD_REQUESTS,
     Destinations.PUBLISHER_FORWARD_REQUESTS, Destinations.COMPARATIVE_REPORT, Destinations.PUBLISHER_ASSIGNMENT, Destinations.INCOMING_HOUSEHOLDER_ASSIGNMENTS,
-    Destinations.PREACHING_TIME_RECORD, Destinations.MY_BIBLE_TEXT_RECORD, Destinations.SHARE_LOCATION, Destinations.FIND_LOCATION, Destinations.VOICE_NOTES,
+    Destinations.PREACHING_TIME_RECORD, Destinations.MY_BIBLE_TEXT_RECORD, Destinations.MY_HOUSEHOLDER_RECORDS, Destinations.GROUP_HOUSEHOLDER_RECORDS, Destinations.SHARE_LOCATION, Destinations.FIND_LOCATION, Destinations.VOICE_NOTES,
     Destinations.OFFLINE_MAPS, Destinations.WEATHER, Destinations.CALENDAR, Destinations.SETTINGS, Destinations.CONTROL_PANEL, Destinations.ACCOUNT_SETTINGS,
     Destinations.PUBLISHER_SCHEDULES, Destinations.MANAGE_CIRCUIT_CODES, Destinations.MANAGE_CIRCUIT_OVERSEERS, Destinations.CIRCUIT_ASSIGNMENT,
     Destinations.CIRCUIT_DASHBOARD, Destinations.CIRCUIT_REPORTS_INBOX, Destinations.RECEIVED_REPORTS, Destinations.RECEIVED_ATTENDANCE, Destinations.ADMIN_COMPARATIVE,

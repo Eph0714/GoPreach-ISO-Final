@@ -141,6 +141,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContactPage
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -395,6 +397,7 @@ fun PublisherHomeScreen(
         if (caps.canOpenEditRequests) add(SideItem("FS Group Report Edit Requests", Icons.Rounded.History, Destinations.EDIT_REQUESTS))
         if (caps.canOpenSnapshots) add(SideItem("Saved Field Service Records", Icons.Rounded.History, Destinations.MONTHLY_SNAPSHOTS))
         if (caps.isGroupOfficer) add(SideItem("Account Management", Icons.Rounded.AssignmentInd, Destinations.ACCOUNT_MANAGEMENT))
+        if (caps.isGroupOfficer) add(SideItem("Group Householder Records", Icons.Rounded.Groups, Destinations.GROUP_HOUSEHOLDER_RECORDS))
     }
     val responsibilityItems: List<SideItem> = if (!hasAdminRoles) listOf(SideItem("Security & Device Management", Icons.Rounded.Security, Destinations.SECURITY)) + officerItems else adminSideItems(caps, includeTabModules = true)
         .filter { it.route !in tileRoutes }
@@ -1323,6 +1326,8 @@ private fun publisherModuleTiles(
     // "My Bible Text Record" module — every Publisher, not just Pioneers.
     // A distinct icon from "Bible Study" (also MenuBook) — this is a
     // personal saved-reference collection, not the ministry module.
+    // My Householder Records: only the records assigned to this publisher (read-only; exports their own records only).
+    add(PublisherModuleTile(DashboardModuleId.MY_HOUSEHOLDER_RECORDS, "My Householder Records", "Your Searching, Return Visit and Bible Study records", Icons.Rounded.ContactPage, Destinations.MY_HOUSEHOLDER_RECORDS))
     add(PublisherModuleTile(DashboardModuleId.MY_BIBLE_TEXT_RECORD, stringResource(Res.string.home_tile_my_bible_text_record_title), stringResource(Res.string.home_tile_my_bible_text_record_subtitle), Icons.Rounded.Bookmarks, Destinations.MY_BIBLE_TEXT_RECORD))
     add(PublisherModuleTile(DashboardModuleId.MY_CALENDAR, stringResource(Res.string.home_tile_my_calendar_title), stringResource(Res.string.home_tile_my_calendar_subtitle), Icons.Rounded.CalendarMonth, Destinations.CALENDAR))
     add(PublisherModuleTile(DashboardModuleId.SHARE_MY_LOCATION, stringResource(Res.string.home_tile_share_my_location_title), stringResource(Res.string.home_tile_share_my_location_subtitle), Icons.Rounded.LocationOn, Destinations.SHARE_LOCATION))
@@ -1410,7 +1415,7 @@ private fun navGroupOf(id: DashboardModuleId): NavGroup = when (id) {
     DashboardModuleId.MONTHLY_REPORT, DashboardModuleId.SEARCHING, DashboardModuleId.RETURN_VISIT, DashboardModuleId.BIBLE_STUDY,
     DashboardModuleId.MY_PLANNER, DashboardModuleId.MY_TOTAL_HOURS -> NavGroup.INPUT
 
-    DashboardModuleId.MY_BIBLE_TEXT_RECORD, DashboardModuleId.HOUSEHOLDER_VISIT_HISTORY, DashboardModuleId.FORWARDED_TO_ME,
+    DashboardModuleId.MY_BIBLE_TEXT_RECORD, DashboardModuleId.HOUSEHOLDER_VISIT_HISTORY, DashboardModuleId.FORWARDED_TO_ME, DashboardModuleId.MY_HOUSEHOLDER_RECORDS,
     DashboardModuleId.INCOMING_HOUSEHOLDER_ASSIGNMENTS, DashboardModuleId.MY_ASSIGNMENTS -> NavGroup.RECORD
 
     DashboardModuleId.MY_SUBMITTED_REPORTS -> NavGroup.REPORTS

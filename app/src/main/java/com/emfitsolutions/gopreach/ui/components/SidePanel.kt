@@ -225,7 +225,7 @@ internal fun navGroupOf(route: String): NavGroup = when (route) {
     Destinations.REPORT_SUBMISSION, Destinations.COMPARATIVE_REPORT, Destinations.CONGREGATION_COMPARATIVE -> NavGroup.REPORTS
 
     Destinations.MANAGE_CONGREGATIONS, Destinations.MANAGE_ADMINS, Destinations.MANAGE_ELDERS, Destinations.MANAGE_MINISTERIAL_SERVANTS,
-    Destinations.MANAGE_GROUPS, Destinations.MANAGE_PUBLISHERS, Destinations.MANAGE_TERRITORY_ASSIGNMENTS, Destinations.ACCOUNT_MANAGEMENT,
+    Destinations.MANAGE_GROUPS, Destinations.MANAGE_PUBLISHERS, Destinations.MANAGE_TERRITORY_ASSIGNMENTS, Destinations.ACCOUNT_MANAGEMENT, Destinations.GROUP_HOUSEHOLDER_RECORDS,
     Destinations.MANAGE_USERS, Destinations.ADMIN_CO_FILES, Destinations.CIRCUIT_MANAGEMENT, Destinations.MANAGE_CIRCUIT_CODES, Destinations.MANAGE_CIRCUIT_OVERSEERS,
     Destinations.CIRCUIT_ASSIGNMENT, Destinations.CO_CONGREGATIONS, Destinations.CO_ENROLL_CONGREGATION -> NavGroup.MANAGEMENT
 
@@ -420,6 +420,8 @@ fun adminSideItems(caps: AdminCapabilities, includeTabModules: Boolean = false):
             if (canOpenSnapshots) add(SideItem("Saved Field Service Records", Icons.Rounded.History, Destinations.MONTHLY_SNAPSHOTS))
             // Publisher Assignment for an FS Group officer who is not a congregation-wide manager: the same module, limited to their own group.
             if (isGroupOfficer && !canManageHouseholderAssignment && !isCircuitOverseer) add(SideItem(stringResource(Res.string.side_publisher_assignment), Icons.Rounded.AssignmentInd, Destinations.PUBLISHER_ASSIGNMENT))
+            // Group Householder Records: the Overseer, Servant and Assistant of an FS Group, for their own group only.
+            if (isGroupOfficer && !isCircuitOverseer) add(SideItem("Group Householder Records", Icons.Rounded.Groups, Destinations.GROUP_HOUSEHOLDER_RECORDS))
             if (canViewDeletedRecords) add(SideItem("Deleted Records", Icons.Rounded.RestoreFromTrash, Destinations.DELETED_RECORDS))
             // "Consolidate 'Forward Request' Modules for Super Admin" — one
             // entry only. For Super-Admin, GoPreachNavGraph passes

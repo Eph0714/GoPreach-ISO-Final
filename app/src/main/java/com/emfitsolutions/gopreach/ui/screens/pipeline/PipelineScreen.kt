@@ -293,9 +293,22 @@ private fun MinistryToolbar(
     sortAscending: Boolean,
     onSortChange: (Boolean) -> Unit,
     onExport: (String) -> Unit,
+    /** Opens the House Holder Records report (Searching / Return Visit / Bible Study together); null hides it. */
+    onHouseholderReport: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
+    // The House Holder Records report comes first in the Export menu; the quick table exports below it are unchanged.
+    val reportItem: @Composable () -> Unit = {
+        if (onHouseholderReport != null) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("House Holder Records report…", fontWeight = FontWeight.SemiBold) },
+                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                onClick = { menu = false; onHouseholderReport() },
+            )
+            androidx.compose.material3.HorizontalDivider()
+        }
+    }
     val gap = com.emfitsolutions.gopreach.ui.components.ActionSpacing.Gap
     // Add (for the open tab) on the left; Export, Name A-Z, Favorites and the Recycle Bin together on the right. On a phone the two groups stack: Add, then the rest.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -303,9 +316,10 @@ private fun MinistryToolbar(
         val addItem: @Composable (Modifier) -> Unit = { m -> ActionButton(ActionKind.Add, onClick = onAdd, label = "Add $kind", modifier = m) }
         val exportItem: @Composable () -> Unit = {
             androidx.compose.foundation.layout.Box {
-                ActionButton(ActionKind.Export, onClick = { menu = true }, label = "Export", enabled = hasRecords)
+                ActionButton(ActionKind.Export, onClick = { menu = true }, label = "Export", enabled = hasRecords || onHouseholderReport != null)
                 androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    listOf("print" to "Print", "pdf" to "PDF", "excel" to "Excel", "word" to "Word").forEach { (key, label) ->
+                    reportItem()
+                    if (hasRecords) listOf("print" to "Print", "pdf" to "PDF", "excel" to "Excel", "word" to "Word").forEach { (key, label) ->
                         androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; onExport(key) })
                     }
                     Text(
@@ -373,9 +387,10 @@ private fun MinistryToolbar(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val gold = androidx.compose.ui.graphics.Color(0xFFE6B800)
                     androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-                        MinistryToolTile(Icons.Rounded.FileDownload, "Export", enabled = hasRecords) { menu = true }
+                        MinistryToolTile(Icons.Rounded.FileDownload, "Export", enabled = hasRecords || onHouseholderReport != null) { menu = true }
                         androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            listOf("print" to "Print", "pdf" to "PDF", "excel" to "Excel", "word" to "Word").forEach { (key, label) ->
+                            reportItem()
+                            if (hasRecords) listOf("print" to "Print", "pdf" to "PDF", "excel" to "Excel", "word" to "Word").forEach { (key, label) ->
                                 androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; onExport(key) })
                             }
                             Text(
@@ -505,6 +520,18 @@ private fun PipelineListScreen(
         .filter { it.matchesSearch(searchText, publisherNames[it.publisherPersonId]) }
         .filter { !favoritesOnly || it.id in favoriteIds }
         .let { list -> if (sortAscending) list.sortedBy { it.name.trim().lowercase() } else list.sortedByDescending { it.name.trim().lowercase() } }
+    // Householder Records access: in the Publisher's Ministry tab (ministryScope set) every export — the House Holder Records
+    // report and the quick Print / PDF / Excel / Word table — holds only the person's own records, or for an FS Group
+    // officer their own FS Group's. Browsing the list (My / My FS Group / Congregation) is unchanged. Other hosts (the
+    // admin modules) keep their own role permissions.
+    val recordsVm: com.emfitsolutions.gopreach.ui.screens.householders.HouseholderRecordsViewModel = org.koin.compose.viewmodel.koinViewModel()
+    val exportMode = if (ministryScope == 0 || (ministryScope == null && mineOnly)) com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.OWN
+    else com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.GROUP
+    val exportAccess by remember(currentPersonId, congregationId, exportMode) { recordsVm.access(currentPersonId, exportMode, congregationId) }
+        .collectAsStateWithLifecycle(initialValue = com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.own(currentPersonId))
+    val scopedExports = ministryScope != null
+    val canExport = { p: InterestedPerson -> !scopedExports || exportAccess.ownsRecord(p) }
+    val exportPeople = if (scopedExports) people.filter(canExport) else people
     // Searching and Return Visit show which publisher the record is enrolled to (Bible Study stays as it was).
     val showPublisher = householderHistory || stage != PipelineStage.BIBLE_STUDY
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -514,6 +541,22 @@ private fun PipelineListScreen(
     var noLocationFor by remember { mutableStateOf<Pair<InterestedPerson, String>?>(null) }
     val localContext = androidx.compose.ui.platform.LocalContext.current
     val showToast = rememberActionToast()
+
+    // House Holder Records report: the records of all three Ministry statuses this person may see here — the same
+    // sources (visibleFor / congregationFor) and the same My / FS Group / Congregation scope as this list, active only.
+    var showHouseholderReport by remember { mutableStateOf(false) }
+    if (showHouseholderReport) {
+        // The report's records come from the Householder Records access rule only (own, or the officer's FS Group),
+        // starting filtered to the status of the open tab.
+        HouseholderReportScreen(
+            currentPersonId = currentPersonId,
+            congregationId = congregationId,
+            mode = exportMode,
+            onClose = { showHouseholderReport = false },
+            initialScope = com.emfitsolutions.gopreach.data.report.HouseholderExportScope.FILTERED,
+            initialFilter = com.emfitsolutions.gopreach.data.report.HouseholderRecordFilter(stage = stage.takeIf { it in PipelineStage.ministry }),
+        )
+    }
 
     // Bug fix: surfaces a save failure (e.g. from a corrupt/oversized photo)
     // as a toast instead of the app silently closing — see
@@ -544,20 +587,20 @@ private fun PipelineListScreen(
             // One slim toolbar: the drop-down (Ministry tab) on the left, then PDF, Excel and the recycle bin.
             val actions = com.emfitsolutions.gopreach.platform.rememberPlatformActions()
             val kind = when (stage) { PipelineStage.SEARCHING -> "Searching"; PipelineStage.RETURN_VISIT -> "Return Visit"; PipelineStage.BIBLE_STUDY -> "Bible Study"; PipelineStage.UNASSIGNED_HH -> "Unassigned HH" }
-            val exportTable = remember(people, publisherNames) {
+            val exportTable = remember(exportPeople, publisherNames) {
                 com.emfitsolutions.gopreach.data.print.ReportTable(
-                    title = (if (ministryScope == 1) "My FS Group " else if (ministryScope == 0 || (ministryScope == null && mineOnly)) "My " else "Congregation ") + kind + " Record",
-                    count = people.size,
+                    title = (if (scopedExports) (if (exportAccess.isGroup) "My FS Group " else "My ") else if (ministryScope == 1) "My FS Group " else if (ministryScope == 0 || (ministryScope == null && mineOnly)) "My " else "Congregation ") + kind + " Record",
+                    count = exportPeople.size,
                     countLabel = "Total Records",
                     columns = listOf("House Holder", "Place", "Province", "Municipality/City", "Barangay", "Contact", "Assigned Publisher", "Status"),
-                    rows = people.map { p ->
+                    rows = exportPeople.map { p ->
                         listOf(
                             p.name, p.address, p.province.orEmpty(), p.cityMunicipality.orEmpty(), p.barangay.orEmpty(), p.contact.orEmpty(),
                             if (p.publisherPersonId.isBlank()) "Unassigned" else publisherNames[p.publisherPersonId] ?: "—",
                             if (p.status == RecordStatus.INACTIVE) "Inactive" else "Active",
                         )
                     },
-                    totals = listOf("Total Records" to people.size.toString()),
+                    totals = listOf("Total Records" to exportPeople.size.toString()),
                 )
             }
             val exportLauncher = com.emfitsolutions.gopreach.platform.rememberFileCreator("text/csv") { uri ->
@@ -570,8 +613,8 @@ private fun PipelineListScreen(
                 val toolbarContext = androidx.compose.ui.platform.LocalContext.current
                 MinistryToolbar(
                     kind = kind,
-                    hasRecords = people.isNotEmpty(),
-                    recordCount = people.size,
+                    hasRecords = exportPeople.isNotEmpty(),
+                    recordCount = exportPeople.size,
                     showInactive = showInactive,
                     favoritesOnly = favoritesOnly,
                     onAdd = { showCreateDialog = true },
@@ -579,6 +622,7 @@ private fun PipelineListScreen(
                     sortAscending = sortAscending,
                     onSortChange = { sortAscending = it },
                     onRecycle = { val next = !showInactive; if (hostControlsInactive) onHostShowInactiveChange?.invoke(next) else localShowInactive = next },
+                    onHouseholderReport = if (stage in PipelineStage.ministry) ({ showHouseholderReport = true }) else null,
                     onExport = { choice ->
                         val data = com.emfitsolutions.gopreach.data.export.TableReportData(
                             title = exportTable.title,
@@ -674,7 +718,8 @@ private fun PipelineListScreen(
                                         }
                                     },
                                     onStreetView = { person.validCoordinates().let { c -> if (c == null) noLocationFor = person to "Street View" else com.emfitsolutions.gopreach.ui.components.openStreetViewExternally(localContext, c.first, c.second) } },
-                                    onPrint = {
+                                    // Print only a record this person may export (their own, or their FS Group's for an officer).
+                                    onPrint = if (!canExport(person)) null else ({
                                         actions.print(
                                             com.emfitsolutions.gopreach.data.print.ReportTable(
                                                 title = person.name,
@@ -689,7 +734,7 @@ private fun PipelineListScreen(
                                                 totals = emptyList(),
                                             ),
                                         )
-                                    },
+                                    }),
                                 )
                             }
                         }
@@ -808,6 +853,7 @@ internal fun PipelinePersonDialog(
     var assignedPublisherId by remember { mutableStateOf(publisherPersonId) }
     var isSubmitted by remember { mutableStateOf(false) }
     var locationDetection by remember { mutableStateOf(LocationDetection.NONE) }
+    var connectivityRetried by remember { mutableStateOf(false) }
     var province by remember { mutableStateOf(existingPerson?.province) }
     var cityMunicipality by remember { mutableStateOf(existingPerson?.cityMunicipality) }
     var barangay by remember { mutableStateOf(existingPerson?.barangay) }
@@ -883,6 +929,21 @@ internal fun PipelinePersonDialog(
         }
         if (c == originalCoordinates) return@LaunchedEffect
         detectCurrentAddress(c)
+    }
+    // Captured with no internet and the offline place data had nothing (or no barangay): the coordinates are kept, and the
+    // Current Address is looked up again the moment the phone is back online — while this form is still open.
+    val connectivity = org.koin.compose.koinInject<com.emfitsolutions.gopreach.data.sync.ConnectivityObserver>()
+    LaunchedEffect(coordinates, connectivity) {
+        val c = coordinates ?: return@LaunchedEffect
+        if (c == originalCoordinates) return@LaunchedEffect
+        connectivity.observe().collect { online ->
+            val incomplete = locationDetection == LocationDetection.FAILED || (locationDetection == LocationDetection.DETECTED && barangay.isNullOrBlank())
+            if (online && incomplete && !connectivityRetried) {
+                connectivityRetried = true
+                detectCurrentAddress(c)
+            }
+            if (!online) connectivityRetried = false
+        }
     }
     val addressScope = rememberCoroutineScope()
 
@@ -982,7 +1043,15 @@ internal fun PipelinePersonDialog(
                 // reaches them (see the LaunchedEffect above this dialog's
                 // submit() for the reverse-geocode-and-fill logic).
                 EditSectionHeader("Coordinates")
-                CoordinatesEditorField(coordinates = coordinates, onChange = { coordinates = it }, viewModel = viewModel)
+                CoordinatesEditorField(
+                    coordinates = coordinates,
+                    onChange = { coordinates = it },
+                    viewModel = viewModel,
+                    saved = originalCoordinates,
+                    // A name read from the picture fills the Name only while it is still empty; typed text is never replaced.
+                    onNameRead = { read -> if (name.isBlank()) name = read.uppercase() },
+                    mapLabel = name,
+                )
 
                 // "CURRENT ADDRESS" — grouped in one container, kept visibly
                 // apart from PLACE OF ORIGIN below. Every level is optional.
@@ -1172,60 +1241,139 @@ private fun AssignPublisherPicker(publishers: List<Person>, selectedId: String, 
     }
 }
 
+/** Why the last GPS capture did not give a point — each has its own way out. */
+private enum class CaptureProblem { NO_FIX, SERVICES_OFF, PERMISSION_DENIED }
+
+/**
+ * The record form's Coordinates section. Everything here only changes the form: nothing is saved (and no record is
+ * created) until the person presses Add / Save, and the other fields they already typed are never touched — except the
+ * Name, which a photo fills only while it is still empty.
+ *
+ * - Capture Coordinate / Choose Image (as in the Ministry Coordinates Tracker and Find Location): a camera or gallery
+ *   picture is read on the phone (its GPS tags and any coordinates written in it); the person picks the right point.
+ * - Use Current GPS: the phone's own fix, with its accuracy. Works with no internet; the Current Address is then filled
+ *   from the bundled offline place data, or once the phone is back online.
+ * - Enter Location Manually, Verify on Map, Use Saved Coordinates (undo a recapture), Clear.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun CoordinatesEditorField(coordinates: CoordinatesValue?, onChange: (CoordinatesValue?) -> Unit, viewModel: PipelineViewModel) {
+private fun CoordinatesEditorField(
+    coordinates: CoordinatesValue?,
+    onChange: (CoordinatesValue?) -> Unit,
+    viewModel: PipelineViewModel,
+    /** The record's saved coordinates (null for a new record): offered back after a recapture. */
+    saved: CoordinatesValue? = null,
+    /** A name read from a picture; the form uses it only while its own Name is empty. */
+    onNameRead: (String) -> Unit = {},
+    /** Shown on the map pin when verifying. */
+    mapLabel: String = "",
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isCapturing by remember { mutableStateOf(false) }
     var showManualEntry by remember { mutableStateOf(false) }
-    var captureError by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<CaptureProblem?>(null) }
+    var pickedFromPhoto by remember { mutableStateOf(false) }
 
     // A successful capture is applied straight away — no "Confirm" step. (The
     // Current Address is then detected from it by the form's own effect.)
     fun runCapture() {
-        captureError = null
+        problem = null
+        if (!viewModel.isLocationServicesEnabled()) { problem = CaptureProblem.SERVICES_OFF; return }
         isCapturing = true
         coroutineScope.launch {
-            val result = viewModel.captureCurrentLocation()
+            // The fix is fetched off the main thread by the location tracker, so the form never freezes while waiting.
+            val result = runCatching { viewModel.captureCurrentLocation() }.getOrNull()
             isCapturing = false
-            if (result == null) captureError = "Could not get a GPS fix. Make sure location is turned on and try again, or enter the Current Address manually." else onChange(CoordinatesValue(result.lat, result.lng, result.accuracyMeters))
+            if (result == null) problem = CaptureProblem.NO_FIX
+            else { pickedFromPhoto = false; onChange(CoordinatesValue(result.lat, result.lng, result.accuracyMeters)) }
         }
     }
 
     val permissionLauncher = rememberPermissionRequester() { granted ->
-        if (granted) runCapture() else captureError = "Location permission was denied, so coordinates could not be captured. You may enter the Current Address manually."
+        if (granted) runCapture() else problem = CaptureProblem.PERMISSION_DENIED
     }
     fun startCapture() {
         if (viewModel.hasLocationPermission()) runCapture() else permissionLauncher.launch(AppPermission.LOCATION)
     }
 
-    when {
-        isCapturing -> Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp))
-            Text("Getting current location…")
-        }
-        coordinates != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Latitude: ${"%.6f".format(coordinates.lat)}", style = MaterialTheme.typography.bodyMedium)
-            Text("Longitude: ${"%.6f".format(coordinates.lng)}", style = MaterialTheme.typography.bodyMedium)
-            if (coordinates.accuracyMeters != null) Text("Accuracy: ${coordinates.accuracyMeters.toInt()} meters", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { startCapture() }) { Text("Recapture Coordinates") }
-                OutlinedButton(onClick = { onChange(null) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Clear") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Capture Coordinate (camera) / Choose Image (gallery): read the point from a picture.
+        com.emfitsolutions.gopreach.ui.screens.findlocation.CoordinateImageCapture(
+            onPicked = { candidate, readName ->
+                problem = null
+                pickedFromPhoto = true
+                onChange(CoordinatesValue(candidate.lat, candidate.lng, null))
+                readName?.trim()?.takeIf { it.isNotEmpty() }?.let(onNameRead)
+            },
+        )
+        when {
+            isCapturing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp).size(24.dp), strokeWidth = 2.dp)
+                Text("Getting current location… you can keep filling in the form.")
+            }
+            coordinates != null -> OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("✓ Coordinates captured", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text("Latitude: ${"%.6f".format(coordinates.lat)}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Longitude: ${"%.6f".format(coordinates.lng)}", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        when {
+                            coordinates.accuracyMeters != null -> "GPS accuracy: ± ${coordinates.accuracyMeters.toInt()} meters"
+                            pickedFromPhoto -> "Read from a picture — no GPS accuracy"
+                            else -> "No GPS accuracy"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (coordinates.accuracyMeters != null && coordinates.accuracyMeters <= 30f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (coordinates.accuracyMeters != null && coordinates.accuracyMeters > 50f) Text(
+                        "The accuracy is low. Move into the open and use the GPS again if this point looks wrong.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { com.emfitsolutions.gopreach.ui.components.openCoordinatesInMaps(context, coordinates.lat, coordinates.lng, mapLabel.ifBlank { "Householder" }) }) { Text("Verify on Map") }
+                        OutlinedButton(onClick = { startCapture() }) { Text("Recapture GPS") }
+                        if (saved != null && saved != coordinates) OutlinedButton(onClick = { pickedFromPhoto = false; onChange(saved) }) { Text("Use Saved Coordinates") }
+                        OutlinedButton(onClick = { onChange(null) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Clear") }
+                    }
+                }
+            }
+            else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { startCapture() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                    Text("Use Current GPS")
+                }
+                if (saved != null) OutlinedButton(onClick = { onChange(saved) }, modifier = Modifier.fillMaxWidth()) { Text("Use Saved Coordinates") }
+                OutlinedButton(onClick = { showManualEntry = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                    Text("Enter Location Manually")
+                }
             }
         }
-        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { startCapture() }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-                Text("Capture Coordinates")
+        when (problem) {
+            CaptureProblem.SERVICES_OFF -> Column {
+                Text("Location (GPS) is turned off on this phone, so no coordinates can be captured.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = {
+                    runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }) { Text("Turn on Location") }
             }
-            OutlinedButton(onClick = { showManualEntry = true }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-                Text("Enter Location Manually")
+            CaptureProblem.PERMISSION_DENIED -> Column {
+                Text("Location permission was denied, so coordinates could not be captured. You may read them from a picture, or enter them manually.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
+                    }
+                }) { Text("Open App Settings") }
             }
+            CaptureProblem.NO_FIX -> Text(
+                "Could not get a GPS fix. Move into the open and try again, read the point from a picture, or enter it manually.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+            )
+            null -> Unit
         }
     }
-    if (captureError != null) Text(captureError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     if (showManualEntry) {
-        ManualCoordinatesDialog(initial = coordinates, onConfirm = { onChange(it); showManualEntry = false }, onDismiss = { showManualEntry = false })
+        ManualCoordinatesDialog(initial = coordinates, onConfirm = { pickedFromPhoto = false; onChange(it); showManualEntry = false }, onDismiss = { showManualEntry = false })
     }
 }
 
@@ -1266,6 +1414,23 @@ internal fun PipelinePersonDetailScreen(
     // the change here; the actual advanceStage() call waits for the
     // confirmation dialog below (see [pendingStageChange]'s own AlertDialog).
     var pendingStageChange by remember { mutableStateOf<PipelineStage?>(null) }
+    var showRecordReport by remember { mutableStateOf(false) }
+    // Export this one record: offered only when it is the person's own, or (for an FS Group officer) their group's.
+    val recordsVm: com.emfitsolutions.gopreach.ui.screens.householders.HouseholderRecordsViewModel = org.koin.compose.viewmodel.koinViewModel()
+    val recordAccess by remember(currentPersonId, livePerson.congregationId) {
+        recordsVm.access(currentPersonId, com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.GROUP, livePerson.congregationId)
+    }.collectAsStateWithLifecycle(initialValue = com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.own(currentPersonId))
+    val canExportRecord = recordAccess.allows(livePerson)
+    if (showRecordReport && canExportRecord) {
+        HouseholderReportScreen(
+            currentPersonId = currentPersonId,
+            congregationId = livePerson.congregationId,
+            mode = recordAccess.mode,
+            onClose = { showRecordReport = false },
+            initialScope = com.emfitsolutions.gopreach.data.report.HouseholderExportScope.SELECTED_HOUSEHOLDERS,
+            initialHouseholderIds = setOf(livePerson.id),
+        )
+    }
     val dateFormat = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
     // Spec §44 — Visit History rows show the recorded date and time
     // together, compactly, e.g. "Sep 23, 2026 · 5:55 PM".
@@ -1327,6 +1492,10 @@ internal fun PipelinePersonDetailScreen(
                 title = { Text(livePerson.name) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
                 actions = {
+                    // House Holder Records report of this one record: only for a record inside the person's Householder Records access.
+                    if (canExportRecord) {
+                        IconButton(onClick = { showRecordReport = true }) { Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Export / Print this record") }
+                    }
                     // "The Edit Return Visit button must not be available to
                     // Publisher B" — only the record's own owner (or the
                     // Super-Admin override) ever sees this, regardless of
@@ -2222,12 +2391,12 @@ private fun InterestedPerson.validCoordinates(): Pair<Double, Double>? {
 
 /** Show Details, Show Maps, Show Street View and Print beside a record's name: same size and spacing, each in its own colour (violet, green, gold). */
 @Composable
-private fun RecordQuickActions(onDetails: () -> Unit, onMap: () -> Unit, onStreetView: () -> Unit, onPrint: () -> Unit) {
+private fun RecordQuickActions(onDetails: () -> Unit, onMap: () -> Unit, onStreetView: () -> Unit, onPrint: (() -> Unit)?) {
     androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         ActionIconButton(ActionKind.View, onClick = onDetails, contentDescription = "Show Details")
         ActionIconButton(ActionKind.Map, onClick = onMap, contentDescription = "Show Maps")
         ActionIconButton(ActionKind.Map, onClick = onStreetView, contentDescription = "Show Street View", icon = Icons.Rounded.Streetview)
-        ActionIconButton(ActionKind.Print, onClick = onPrint, contentDescription = "Print")
+        if (onPrint != null) ActionIconButton(ActionKind.Print, onClick = onPrint, contentDescription = "Print")
     }
 }
 

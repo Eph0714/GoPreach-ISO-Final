@@ -211,6 +211,7 @@ import com.emfitsolutions.gopreach.ui.screens.pipeline.HouseHolderRecordsViewMod
 import com.emfitsolutions.gopreach.ui.screens.ministry.MinistryHistoryViewModel
 import com.emfitsolutions.gopreach.ui.screens.ministry.MinistryRecycleBinViewModel
 import com.emfitsolutions.gopreach.ui.screens.pipeline.PipelineViewModel
+import com.emfitsolutions.gopreach.ui.screens.householders.HouseholderRecordsViewModel
 import com.emfitsolutions.gopreach.ui.screens.pipeline.PublisherForwardRequestsViewModel
 import com.emfitsolutions.gopreach.ui.screens.planner.CreditHourEntryViewModel
 import com.emfitsolutions.gopreach.ui.screens.planner.ManualCountEntryViewModel
@@ -535,6 +536,7 @@ val appModule = module {
     viewModelOf(::NotificationCenterViewModel)
     viewModelOf(::ForwardRequestsViewModel)
     viewModelOf(::PipelineViewModel)
+    viewModelOf(::HouseholderRecordsViewModel)
     viewModelOf(::MinistryHistoryViewModel)
     viewModelOf(::MinistryRecycleBinViewModel)
     viewModelOf(::HouseHolderRecordsViewModel)

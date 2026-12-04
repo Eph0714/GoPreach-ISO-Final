@@ -194,6 +194,8 @@ class PipelineViewModel(
     }
 
     fun hasLocationPermission(): Boolean = locationTracker.hasLocationPermission()
+    /** Whether the phone's Location (GPS) setting is on; with it off no fix can come, so the form says so first. */
+    fun isLocationServicesEnabled(): Boolean = runCatching { locationTracker.isLocationServicesEnabled() }.getOrDefault(true)
     suspend fun captureCurrentLocation(): LatLng? = locationTracker.getCurrentLocation()
 
     /** "Move the capture coordinates in the upper part of the enrollment...

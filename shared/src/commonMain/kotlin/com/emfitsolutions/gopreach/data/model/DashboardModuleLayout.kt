@@ -57,6 +57,8 @@ enum class DashboardModuleId {
     VOICE_NOTES,
     // Offline Maps: the Philippines street map used when there is no internet. Every role.
     OFFLINE_MAPS,
+    // My Householder Records: the publisher's own Searching, Return Visit and Bible Study records, read-only, with exports.
+    MY_HOUSEHOLDER_RECORDS,
 }
 
 /**

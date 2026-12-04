@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import com.emfitsolutions.gopreach.ui.components.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +87,7 @@ private const val TAG = "SupportingImageCapture"
  * plus the JPEG compression on a background dispatcher instead of blocking
  * the UI thread.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SupportingImageSection(
     currentImage: SupportingImage?,
@@ -99,20 +101,35 @@ fun SupportingImageSection(
     var showClearConfirm by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+
+    /** Decodes a picture (upright, downscaled, off the main thread) into the Use Photo preview. A camera temp file is
+     * deleted once read, so no extra copies of the photo stay on the phone. */
+    fun process(uri: Uri, cameraTempFile: Boolean) {
+        isProcessing = true
+        loadError = null
+        coroutineScope.launch {
+            val decoded = withContext(Dispatchers.Default) { decodeDownsampledBitmap(context, uri) }
+            if (cameraTempFile) withContext(Dispatchers.IO) { deleteCameraTempFile(context, uri) }
+            isProcessing = false
+            if (decoded != null) pendingBitmap = decoded
+            else loadError = "This picture could not be loaded. Try another picture, or take a new photo."
+        }
+    }
 
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         val uri = pendingUri
-        if (success && uri != null) {
-            isProcessing = true
-            coroutineScope.launch {
-                val decoded = withContext(Dispatchers.Default) { decodeDownsampledBitmap(context, uri) }
-                isProcessing = false
-                if (decoded != null) pendingBitmap = decoded
-            }
-        } else {
+        if (success && uri != null) process(uri, cameraTempFile = true)
+        else {
             isProcessing = false
+            uri?.let { coroutineScope.launch(Dispatchers.IO) { deleteCameraTempFile(context, it) } }
         }
     }
+    // "Choose Image": an existing picture from the gallery / files.
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) process(uri, cameraTempFile = false)
+    }
+    val chooseImage = { permissionDenied = false; loadError = null; runCatching { pickImage.launch("image/*") }.onFailure { loadError = "The gallery could not be opened." }; Unit }
     val requestCameraPermission = rememberPermissionRequester() { granted ->
         if (granted) launchCameraInternal(context) { pendingUri = it; takePicture.launch(it) } else permissionDenied = true
     }
@@ -144,24 +161,29 @@ fun SupportingImageSection(
                     modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(8.dp)),
                     contentScale = ContentScale.Crop,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         val capturedType = currentImage?.type ?: SupportingImageType.HOUSE.name
                         isProcessing = true
                         coroutineScope.launch {
                             val encoded = withContext(Dispatchers.Default) { compressToBase64Jpeg(preview) }
                             isProcessing = false
-                            onImageConfirmed(
-                                SupportingImage(
-                                    type = capturedType,
-                                    base64Jpeg = encoded,
-                                    capturedAt = System.currentTimeMillis(),
-                                ),
-                            )
+                            // The same picture again is not saved a second time.
+                            if (encoded != currentImage?.base64Jpeg) {
+                                onImageConfirmed(
+                                    SupportingImage(
+                                        type = capturedType,
+                                        base64Jpeg = encoded,
+                                        capturedAt = System.currentTimeMillis(),
+                                    ),
+                                )
+                            }
                             pendingBitmap = null
                         }
                     }) { Text("Use Photo") }
                     OutlinedButton(onClick = { pendingBitmap = null; launchCamera() }) { Text("Retake Photo") }
+                    OutlinedButton(onClick = { pendingBitmap = null; chooseImage() }) { Text("Choose Another") }
+                    TextButton(onClick = { pendingBitmap = null }) { Text("Cancel") }
                 }
             }
 
@@ -174,42 +196,61 @@ fun SupportingImageSection(
                         modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(8.dp)),
                         contentScale = ContentScale.Crop,
                     )
+                } else {
+                    Text(
+                        "The saved image could not be displayed. You can replace or remove it.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = launchCamera) { Text("Change Image") }
-                    TextButton(onClick = { showClearConfirm = true }) { Text("Clear Image") }
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = launchCamera) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                        Text("Change Image")
+                    }
+                    OutlinedButton(onClick = chooseImage) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                        Text("Choose Image")
+                    }
+                    TextButton(onClick = { showClearConfirm = true }) { Text("Remove Image") }
                 }
             }
 
             else -> {
-                Text("No supporting image", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = launchCamera) {
-                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                    Text("Capture Image")
+                Text("No supporting image (optional)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = launchCamera, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                        Text("Capture Image", maxLines = 1)
+                    }
+                    OutlinedButton(onClick = chooseImage, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                        Text("Choose Image", maxLines = 1)
+                    }
                 }
             }
         }
 
         if (permissionDenied) {
             Text(
-                "Camera permission is required to capture a supporting image.",
+                "Camera permission was not given. Choose an existing picture instead, or allow the camera in the phone's settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
         }
+        loadError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
 
     if (showClearConfirm) {
         AlertDialog(
             properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("Clear Supporting Image?") },
-            text = { Text("This will remove the saved image from this Interested Person record.") },
+            title = { Text("Remove Supporting Image?") },
+            text = { Text("This will remove the image from this record when you save it.") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
                     onClear()
-                }) { Text("Clear Image") }
+                }) { Text("Remove Image") }
             },
             dismissButton = { ActionButton(ActionKind.Cancel, onClick = { showClearConfirm = false }, label = "Cancel") },
         )
@@ -237,6 +278,7 @@ private inline fun launchCameraInternal(context: android.content.Context, onRead
 private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri, maxDimension: Int = 1024): Bitmap? = runCatching {
     val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOptions) }
+    if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return@runCatching null
     var sampleSize = 1
     var width = boundsOptions.outWidth
     var height = boundsOptions.outHeight
@@ -244,8 +286,37 @@ private fun decodeDownsampledBitmap(context: android.content.Context, uri: Uri, 
         sampleSize *= 2
     }
     val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOptions) }
-}.onFailure { Log.e(TAG, "Failed to decode captured photo", it) }.getOrNull()
+    val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOptions) } ?: return@runCatching null
+    // Keep the photo the right way up: the camera often stores it sideways with an EXIF orientation tag, which the
+    // compressed copy saved in the record would otherwise lose.
+    val matrix = android.graphics.Matrix()
+    val orientation = runCatching {
+        context.contentResolver.openInputStream(uri)?.use {
+            androidx.exifinterface.media.ExifInterface(it).getAttributeInt(
+                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL,
+            )
+        }
+    }.getOrNull() ?: androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+    when (orientation) {
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+        androidx.exifinterface.media.ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+    }
+    if (matrix.isIdentity) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+}.onFailure { Log.e(TAG, "Failed to decode the picture") }.getOrNull()
+
+/** Deletes a photo the camera wrote into the app's own cache (never a gallery picture). */
+private fun deleteCameraTempFile(context: android.content.Context, uri: Uri) {
+    runCatching {
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: return
+        val file = File(File(context.cacheDir, "camera"), name)
+        if (file.exists() && name.startsWith("capture_")) file.delete()
+    }
+}
 
 /** Downscales to at most 1024px on the long edge and JPEG-compresses at 60%
  * quality — small enough to comfortably fit inside Firestore's 1 MiB

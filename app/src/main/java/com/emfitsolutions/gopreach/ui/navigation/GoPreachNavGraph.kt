@@ -977,6 +977,26 @@ fun GoPreachNavGraph(
                 onBack = { navController.popBackStack() },
             )
         }
+        // Householder Records Access: a publisher's own records; an FS Group officer's own group (the screen re-checks the
+        // group's officer slots itself, so a stale entry point never shows another group's records).
+        composable(Destinations.MY_HOUSEHOLDER_RECORDS) {
+            com.emfitsolutions.gopreach.ui.screens.householders.HouseholderRecordsScreen(
+                currentPersonId = currentPersonId,
+                congregationId = ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId,
+                mode = com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.OWN,
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Destinations.GROUP_HOUSEHOLDER_RECORDS) {
+            val recordsCaps = androidx.compose.runtime.remember(session.person, session.roleAssignments, session.grant, session.groups) { com.emfitsolutions.gopreach.ui.components.AdminCapabilities.of(session) }
+            if (!recordsCaps.isGroupOfficer) { NoAccessScreen(onBack = { navController.popBackStack() }); return@composable }
+            com.emfitsolutions.gopreach.ui.screens.householders.HouseholderRecordsScreen(
+                currentPersonId = currentPersonId,
+                congregationId = ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId,
+                mode = com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.GROUP,
+                onBack = { navController.popBackStack() },
+            )
+        }
         composable(
             route = Destinations.MONTHLY_REPORT_ROUTE,
             arguments = listOf(navArgument("periodMonth") { type = NavType.StringType; nullable = true; defaultValue = null }),
