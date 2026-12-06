@@ -778,6 +778,14 @@
     "date": "2026-12-06",
     "notes": "Group Householder Records: your own records are tagged My Records and the totals row reads GRAND TOTAL in the PDF and Excel reports.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.65",
+    "versionCode": 298,
+    "date": "2026-12-06",
+    "notes": "The companion app is now called Ministry Coordinates Tracker everywhere (notifications, approval requests, security log). The security log also shows when a username or password is checked or changed in Ministry Coordinates Tracker.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
