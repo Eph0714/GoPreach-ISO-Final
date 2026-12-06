@@ -64,8 +64,33 @@ class NotificationItemsProvider(
     private val groupRepository: com.emfitsolutions.gopreach.data.repository.GroupRepository,
     private val roleAssignmentRepository: com.emfitsolutions.gopreach.data.repository.RoleAssignmentRepository,
     private val drawingRepository: com.emfitsolutions.gopreach.data.repository.TerritoryDrawingRepository,
+    private val linkRequestInbox: com.emfitsolutions.gopreach.ui.screens.security.LinkRequestInbox,
 ) {
     private val periodFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+
+    /**
+     * Ministry Coordinates Tracker links and "Set up my account" requests waiting for this person, added to [items]: the server lists only the ones they may
+     * decide (their own, or of people whose sign-in they manage), for any role, so the same list joins both the officer and the publisher bell. They are never
+     * cut by the 50-item limit; tapping one opens Approval Requests.
+     */
+    private fun withApprovalRequests(items: Flow<List<NotificationItem>>): Flow<List<NotificationItem>> =
+        combine(items, linkRequestInbox.requests) { list, requests ->
+            val approvals = requests.map { r ->
+                NotificationItem(
+                    id = "lr_" + r.id,
+                    category = NotificationCategory.APPROVAL_REQUEST,
+                    title = when {
+                        r.purpose == com.emfitsolutions.gopreach.data.repository.LinkRequestPurpose.SIGNUP -> "Username set-up request: ${r.name}"
+                        r.self -> "Link your Ministry Tracker app?"
+                        else -> "Ministry Tracker link request: ${r.name}"
+                    },
+                    subtitle = listOfNotNull(r.congregation, r.device).joinToString(" · ").ifBlank { "Waiting for your approval" },
+                    timestamp = r.requestedAtMillis,
+                    route = Destinations.LINK_REQUESTS,
+                )
+            }
+            (approvals + list).sortedByDescending { it.timestamp }
+        }
 
     // "House Holder Assignment" — deliberately not part of [itemsForAdmin]'s
     // own bundle: a *sent* assignment has nothing for the sending Service
@@ -76,7 +101,7 @@ class NotificationItemsProvider(
     // [com.emfitsolutions.gopreach.notifications.NotificationSoundCoordinator]
     // (same shape that class already uses for Forward Request outcomes),
     // not a [NotificationItem] in this pending-items list.
-    fun itemsForAdmin(congregationIds: Set<String>?, includeMonthlyReports: Boolean): Flow<List<NotificationItem>> =
+    fun itemsForAdmin(congregationIds: Set<String>?, includeMonthlyReports: Boolean): Flow<List<NotificationItem>> = withApprovalRequests(
         combine(
             combine(
                 forwardRequestRepository.observeAll(),
@@ -91,7 +116,8 @@ class NotificationItemsProvider(
             coReportRepository.observeStatuses(),
         ) { bundle, people, statuses ->
             buildAdminItems(bundle.copy(circuitStatuses = statuses), people, congregationIds, includeMonthlyReports)
-        }
+        },
+    )
 
     private fun buildAdminItems(
         bundle: AdminBundle,
@@ -232,7 +258,7 @@ class NotificationItemsProvider(
             territoryWorkItems(drawings, personId, myGroupId, System.currentTimeMillis())
         }
 
-    fun itemsForPublisher(currentPersonId: String, congregationId: String?): Flow<List<NotificationItem>> =
+    fun itemsForPublisher(currentPersonId: String, congregationId: String?): Flow<List<NotificationItem>> = withApprovalRequests(
         combine(
             combine(
                 publisherForwardRequestRepository.observeAll(),
@@ -307,7 +333,8 @@ class NotificationItemsProvider(
                 }
 
             items.sortedByDescending { it.timestamp }.take(50)
-        }
+        },
+    )
 }
 
 /** A Circuit Overseer announcement notifies only once published and while it is still active (not a draft, archived or expired one). */

@@ -41,7 +41,7 @@ private fun NotificationCategory.channelId(): String = when (this) {
     NotificationCategory.ANNOUNCEMENT -> ANNOUNCEMENTS_CHANNEL_ID
     NotificationCategory.TRANSFER_REQUEST -> TRANSFER_REQUESTS_CHANNEL_ID
     NotificationCategory.MESSAGE -> MESSAGES_CHANNEL_ID
-    NotificationCategory.MONTHLY_REPORT, NotificationCategory.CALENDAR_SCHEDULE -> IMPORTANT_CHANNEL_ID
+    NotificationCategory.MONTHLY_REPORT, NotificationCategory.CALENDAR_SCHEDULE, NotificationCategory.APPROVAL_REQUEST -> IMPORTANT_CHANNEL_ID
 }
 
 /**

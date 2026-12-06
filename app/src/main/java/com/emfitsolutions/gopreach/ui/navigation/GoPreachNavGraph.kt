@@ -474,6 +474,10 @@ fun GoPreachNavGraph(
                 onBack = { navController.popBackStack() },
             )
         }
+        // Approval Requests (from the notification bell): the server lists only the requests this person may decide, so every signed-in role may open it.
+        composable(Destinations.LINK_REQUESTS) {
+            com.emfitsolutions.gopreach.ui.screens.security.LinkRequestsScreen(onBack = { navController.popBackStack() })
+        }
         composable(Destinations.ACCOUNT_MANAGEMENT) {
             // An FS Group officer who is not a congregation-wide manager manages the sign-in of the plain publishers of their own group only.
             val accountCongregation = ownCongregationId ?: ownPublisherAssignment?.congregationId ?: ownGroupAssignment?.congregationId

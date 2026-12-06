@@ -48,6 +48,7 @@ private val SOUND_WORTHY_CATEGORIES = setOf(
     NotificationCategory.ANNOUNCEMENT,
     NotificationCategory.CALENDAR_SCHEDULE,
     NotificationCategory.TRANSFER_REQUEST,
+    NotificationCategory.APPROVAL_REQUEST,
 )
 
 /**

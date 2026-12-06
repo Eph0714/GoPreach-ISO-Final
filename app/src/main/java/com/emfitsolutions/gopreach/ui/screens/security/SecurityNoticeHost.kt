@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -37,7 +38,12 @@ import org.koin.compose.viewmodel.koinViewModel
  * turned on or off, all devices were logged out. Each is shown once; "Review devices" opens Security & Device Management. A push notification for when the app is closed
  * needs Firebase Cloud Messaging, which this app does not have configured.
  */
-class SecurityNoticeViewModel(private val security: SecurityService, userSession: UserSession, private val authRepository: AuthRepository) : ViewModel() {
+class SecurityNoticeViewModel(
+    private val security: SecurityService,
+    userSession: UserSession,
+    private val authRepository: AuthRepository,
+    private val linkInbox: LinkRequestInbox,
+) : ViewModel() {
     val isSignedIn: StateFlow<Boolean> = userSession.state.map { it.person != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _notices = MutableStateFlow<List<SecurityEvent>>(emptyList())
@@ -60,20 +66,19 @@ class SecurityNoticeViewModel(private val security: SecurityService, userSession
     }
 
     // ---- Requests an officer (or the publisher) approves: linking Ministry Coordinates Tracker, and a publisher setting up a GoPreach username ----
-    private val _linkRequests = MutableStateFlow<List<PendingLinkRequest>>(emptyList())
-    val linkRequests: StateFlow<List<PendingLinkRequest>> = _linkRequests.asStateFlow()
-    /** Answered, or put off with "Later": not asked again while the app runs (Account Management still lists the ones put off). */
-    private val linkSkipped = mutableSetOf<String>()
+    /** Answered, or put off with "Later": not asked again while the app runs (the notification bell and Account Management still list the ones put off). */
+    private val linkSkipped = MutableStateFlow<Set<String>>(emptySet())
+    val linkRequests: StateFlow<List<PendingLinkRequest>> =
+        combine(linkInbox.requests, linkSkipped) { list, skipped -> list.filter { it.id !in skipped }.sortedBy { it.requestedAtMillis } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     suspend fun refreshLinkRequests() {
-        val now = System.currentTimeMillis()
-        _linkRequests.value = authRepository.pendingLinkRequests().filter { it.expiresAtMillis > now && it.id !in linkSkipped }.sortedBy { it.requestedAtMillis }
+        linkInbox.refresh()
     }
 
     fun decideLink(request: PendingLinkRequest, approve: Boolean?) {
-        linkSkipped += request.id
-        _linkRequests.value = _linkRequests.value.filter { it.id != request.id }
-        if (approve != null) viewModelScope.launch { authRepository.decideLinkRequest(request.id, approve) }
+        linkSkipped.value += request.id
+        if (approve != null) viewModelScope.launch { linkInbox.decide(request.id, approve) }
     }
 
     /** Cheap: a session another device logged out answers 401 and the app signs itself out by itself. */
@@ -92,8 +97,8 @@ class SecurityNoticeViewModel(private val security: SecurityService, userSession
     fun clearAll() {
         _notices.value = emptyList()
         _requests.value = emptyList()
-        _linkRequests.value = emptyList()
-        linkSkipped.clear()
+        linkInbox.clear()
+        linkSkipped.value = emptySet()
     }
 
     fun dismiss() {

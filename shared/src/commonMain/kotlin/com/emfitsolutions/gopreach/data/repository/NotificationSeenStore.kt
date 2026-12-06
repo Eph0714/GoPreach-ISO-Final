@@ -19,7 +19,8 @@ private const val PREFS_NAME = "gopreach_notification_seen"
  * itself — it reuses the pre-existing [AnnouncementSeenStore] so the
  * standalone Announcement bell (see PublisherWelcomeHeader) and this unified
  * balloon never disagree about what's already been seen. */
-enum class NotificationCategory { TRANSFER_REQUEST, MONTHLY_REPORT, ANNOUNCEMENT, CALENDAR_SCHEDULE, MESSAGE }
+/** [APPROVAL_REQUEST]: a Ministry Coordinates Tracker link or a "Set up my account" request waiting for this person to approve or deny it (listed by the server). */
+enum class NotificationCategory { TRANSFER_REQUEST, MONTHLY_REPORT, ANNOUNCEMENT, CALENDAR_SCHEDULE, MESSAGE, APPROVAL_REQUEST }
 
 /**
  * Unified notification balloon — per-device, per-signed-in-Person "last seen"

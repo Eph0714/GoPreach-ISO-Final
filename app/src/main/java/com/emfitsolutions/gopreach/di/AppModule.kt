@@ -270,6 +270,8 @@ import com.emfitsolutions.gopreach.data.remote.RemoteFiles
 import com.emfitsolutions.gopreach.ui.screens.security.AdminDevicesViewModel
 import com.emfitsolutions.gopreach.ui.screens.security.SecurityLogViewModel
 import com.emfitsolutions.gopreach.ui.screens.security.SecurityNoticeViewModel
+import com.emfitsolutions.gopreach.ui.screens.security.LinkRequestInbox
+import com.emfitsolutions.gopreach.ui.screens.security.LinkRequestsViewModel
 import com.emfitsolutions.gopreach.ui.screens.security.SecurityViewModel
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -460,6 +462,7 @@ val appModule = module {
     singleOf(::NotificationSoundCoordinator)
     singleOf(::BiometricEnrollmentOffer)
     singleOf(::PendingLoginNotice)
+    singleOf(::LinkRequestInbox)
     singleOf(::NotificationItemsProvider)
     singleOf(::InactivityTracker)
 
@@ -572,6 +575,7 @@ val appModule = module {
     viewModelOf(::AdminDevicesViewModel)
     viewModelOf(::SecurityLogViewModel)
     viewModelOf(::SecurityNoticeViewModel)
+    viewModelOf(::LinkRequestsViewModel)
     viewModelOf(::SettingsViewModel)
     viewModelOf(::ShareLocationViewModel)
     viewModelOf(::TerritoryMapViewModel)

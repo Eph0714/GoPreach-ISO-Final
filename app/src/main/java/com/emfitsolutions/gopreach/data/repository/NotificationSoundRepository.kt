@@ -158,7 +158,8 @@ class NotificationSoundRepository(
             NotificationCategory.TRANSFER_REQUEST -> isTransferRequestEnabled(context)
             NotificationCategory.ANNOUNCEMENT -> isAnnouncementEnabled(context)
             NotificationCategory.MESSAGE -> isMessagesEnabled(context)
-            NotificationCategory.MONTHLY_REPORT, NotificationCategory.CALENDAR_SCHEDULE -> isImportantEnabled(context)
+            // Approval requests (Ministry Tracker links, "Set up my account") are important: they wait for this person.
+            NotificationCategory.MONTHLY_REPORT, NotificationCategory.CALENDAR_SCHEDULE, NotificationCategory.APPROVAL_REQUEST -> isImportantEnabled(context)
         }
 
         /** Same static-read rationale as [isEnabled] — used by

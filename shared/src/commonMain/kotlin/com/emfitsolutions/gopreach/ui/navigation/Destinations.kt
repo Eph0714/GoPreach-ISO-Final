@@ -298,6 +298,8 @@ object Destinations {
     // username changes + account status for Publishers/Elders/Ministerial
     // Servants/Coordinator Elders/Service Overseers/Admins (spec §1-§5).
     const val ACCOUNT_MANAGEMENT = "account_management"
+    /** Approval Requests: every Ministry Coordinates Tracker link and "Set up my account" request this person may approve (opened from the notification bell). */
+    const val LINK_REQUESTS = "link_requests"
 
     // My Planner / Ministry Timer / Reporting upgrade (Phase B onward) —
     // Credit Hour Categories CRUD, same "authorized admin" gating as every
@@ -370,5 +372,5 @@ private val motherForms: Set<String> = setOf(
     Destinations.CIRCUIT_REPORT, Destinations.CIRCUIT_FS_REPORTS, Destinations.MEETING_ATTENDANCE, Destinations.REPORT_SUBMISSION, Destinations.CONGREGATION_COMPARATIVE,
     Destinations.CONGREGATION_COMPARATIVE_SUBMITTED, Destinations.CIRCUIT_CONGREGATIONS, Destinations.CO_CONGREGATIONS, Destinations.CIRCUIT_MANAGEMENT, Destinations.MANAGE_USERS,
     Destinations.SECURITY, Destinations.ADMIN_DEVICES, Destinations.ADMIN_SECURITY_LOG,
-    Destinations.MONTHLY_SNAPSHOTS, Destinations.EDIT_REQUESTS,
+    Destinations.MONTHLY_SNAPSHOTS, Destinations.EDIT_REQUESTS, Destinations.LINK_REQUESTS,
 )
