@@ -70,6 +70,20 @@ class HouseholderReportTest {
     private fun own(publisher: String) = entries.filter { it.publisherId == publisher }
 
     @Test
+    fun anOfficersOwnSectionIsTaggedMyRecordsOnlyInAGroupReport() {
+        val group = buildHouseholderReport(
+            generatedBy = "Ephraim M. Fernandez", generatedAt = now, scope = HouseholderExportScope.ALL,
+            type = HouseholderReportType.RECORDS_ONLY, sort = HouseholderReportSort.STATUS, picked = entries, names = names,
+            groupReport = true, generatedById = "pub1",
+        )
+        assertEquals(listOf(true, false), group.publishers.sortedBy { it.publisherId }.map { group.isMine(it) })
+        val personal = group.copy(groupReport = false)
+        assertFalse(personal.publishers.any { personal.isMine(it) })
+        val noId = report(group = true)
+        assertFalse(noId.publishers.any { noId.isMine(it) }) // no personId: no tag
+    }
+
+    @Test
     fun namesPrintInCapitalsWithoutChangingTheRecord() {
         assertEquals("JUAN DELA CRUZ", reportName(people[0]))
         assertEquals("juan dela cruz", people[0].name)

@@ -246,11 +246,11 @@ object HouseholderReportPdf {
         d.publishers.forEach { s ->
             val nums = listOf(s.counts[PipelineStage.SEARCHING], s.counts[PipelineStage.RETURN_VISIT], s.counts[PipelineStage.BIBLE_STUDY], s.counts.total) +
                 if (withVisits) listOf(s.visitCount) else emptyList()
-            rows += rowBlock(listOf(Cell(s.name, paint(9f, bold = true))) + nums.map { Cell(it.toString(), paint(9f), alignEnd = true) }, widths)
+            rows += rowBlock(listOf(Cell(if (d.isMine(s)) "${s.name} (My Records)" else s.name, paint(9f, bold = true))) + nums.map { Cell(it.toString(), paint(9f), alignEnd = true) }, widths)
         }
         val totals = listOf(d.included[PipelineStage.SEARCHING], d.included[PipelineStage.RETURN_VISIT], d.included[PipelineStage.BIBLE_STUDY], d.included.total) +
             if (withVisits) listOf(d.visitCount) else emptyList()
-        rows += rowBlock(listOf(Cell("Total", paint(9f, bold = true), fill = LABEL_BG)) + totals.map { Cell(it.toString(), paint(9f, bold = true), alignEnd = true, fill = LABEL_BG) }, widths)
+        rows += rowBlock(listOf(Cell("GRAND TOTAL", paint(9f, bold = true), fill = LABEL_BG)) + totals.map { Cell(it.toString(), paint(9f, bold = true), alignEnd = true, fill = LABEL_BG) }, widths)
         return listOf(sectionTitle("PUBLISHER SUMMARY")) + rows + gap(12f)
     }
 
@@ -270,8 +270,9 @@ object HouseholderReportPdf {
     }
 
     /** "ASSIGNED PUBLISHER: JUAN DELA CRUZ" in a violet band, with that publisher's own totals under it. */
-    private fun publisherHeading(s: PublisherSection, withVisits: Boolean): Block {
-        val title = layout("ASSIGNED PUBLISHER: ${s.name.uppercase(Locale.ROOT)}", paint(12f, bold = true, color = Color.WHITE, letterSpacingPt = 0.5f), CONTENT_W - 16f)
+    private fun publisherHeading(s: PublisherSection, withVisits: Boolean, mine: Boolean): Block {
+        val tag = if (mine) "   ·   MY RECORDS" else ""
+        val title = layout("ASSIGNED PUBLISHER: ${s.name.uppercase(Locale.ROOT)}$tag",paint(12f, bold = true, color = Color.WHITE, letterSpacingPt = 0.5f), CONTENT_W - 16f)
         val counts = buildList {
             reportStages.forEach { add("${it.reportLabel()}: ${s.counts[it]}") }
             add("Total Householders: ${s.counts.total}")
@@ -403,7 +404,7 @@ object HouseholderReportPdf {
             var pending = mutableListOf(sectionTitle("HOUSEHOLDER DETAILS"))
             var n = 0
             sections.forEach { section ->
-                if (d.arrangedByPublisher) pending += publisherHeading(section, d.withVisits)
+                if (d.arrangedByPublisher) pending += publisherHeading(section, d.withVisits, d.isMine(section))
                 var lastStage: PipelineStage? = null
                 section.entries.forEach { e ->
                     n++

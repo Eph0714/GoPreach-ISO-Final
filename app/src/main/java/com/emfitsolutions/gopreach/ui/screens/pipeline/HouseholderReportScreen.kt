@@ -204,6 +204,7 @@ fun HouseholderReportScreen(
         groupName = state.groupName,
         groupReport = isGroup,
         filterText = filter.describe(state.names),
+        generatedById = currentPersonId,
     )
     val current = draft()
     val canAct = state.loaded && !current.isEmpty && !busy && state.generatedBy.isNotBlank()

@@ -134,12 +134,12 @@ object HouseholderReportExcel {
             texts(listOf("Publisher Name", "Searching", "Return Visit", "Bible Study", "Total HH") + if (d.withVisits) listOf("Visit Records") else emptyList(), 2)
             d.publishers.forEach { p ->
                 row(
-                    *(listOf(text(0, p.name), num(1, p.counts[reportStages[0]]), num(2, p.counts[reportStages[1]]), num(3, p.counts[reportStages[2]]), num(4, p.counts.total)) +
+                    *(listOf(text(0, if (d.isMine(p)) "${p.name} (My Records)" else p.name), num(1, p.counts[reportStages[0]]), num(2, p.counts[reportStages[1]]), num(3, p.counts[reportStages[2]]), num(4, p.counts.total)) +
                         if (d.withVisits) listOf(num(5, p.visitCount)) else emptyList()).toTypedArray(),
                 )
             }
             row(
-                *(listOf(text(0, "Total", 1), num(1, d.included[reportStages[0]], 1), num(2, d.included[reportStages[1]], 1), num(3, d.included[reportStages[2]], 1), num(4, d.included.total, 1)) +
+                *(listOf(text(0, "GRAND TOTAL", 1), num(1, d.included[reportStages[0]], 1), num(2, d.included[reportStages[1]], 1), num(3, d.included[reportStages[2]], 1), num(4, d.included.total, 1)) +
                     if (d.withVisits) listOf(num(5, d.visitCount, 1)) else emptyList()).toTypedArray(),
             )
         }

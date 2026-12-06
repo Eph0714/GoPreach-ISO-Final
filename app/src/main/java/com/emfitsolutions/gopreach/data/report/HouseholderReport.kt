@@ -299,8 +299,13 @@ data class HouseholderReportData(
     val groupReport: Boolean = false,
     /** The filters of a Filtered Records report. */
     val filterText: String? = null,
+    /** The personId of [generatedBy]: an FS Group officer's own records are tagged "My Records". */
+    val generatedById: String? = null,
 ) {
     val title: String get() = "House Holder Records"
+
+    /** The officer's own section of an FS Group report. */
+    fun isMine(s: PublisherSection): Boolean = groupReport && !generatedById.isNullOrBlank() && s.publisherId == generatedById
     val included: StatusCounts by lazy { StatusCounts.of(entries.map { it.person }) }
     val householderCount: Int get() = entries.size
     val withVisits: Boolean get() = type == HouseholderReportType.WITH_VISITS
@@ -343,6 +348,7 @@ fun buildHouseholderReport(
     groupName: String? = null,
     groupReport: Boolean = false,
     filterText: String? = null,
+    generatedById: String? = null,
 ): HouseholderReportData {
     val rows = picked.filter { it.person.pipelineStage in reportStages }.distinctBy { it.person.id }
         .map { if (type == HouseholderReportType.WITH_VISITS) it else it.copy(visits = emptyList()) }
@@ -366,6 +372,7 @@ fun buildHouseholderReport(
         groupName = groupName,
         groupReport = groupReport,
         filterText = if (scope == HouseholderExportScope.FILTERED) filterText else null,
+        generatedById = generatedById,
     )
 }
 
