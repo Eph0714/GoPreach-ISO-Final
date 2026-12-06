@@ -49,6 +49,7 @@ import com.emfitsolutions.gopreach.domain.map.CoordinateCandidate
 import com.emfitsolutions.gopreach.domain.map.CoordinateFormat
 import com.emfitsolutions.gopreach.domain.map.CoordinateParser
 import com.emfitsolutions.gopreach.domain.map.CoordinateSource
+import com.emfitsolutions.gopreach.domain.map.UnresolvedReference
 import com.emfitsolutions.gopreach.platform.AppPermission
 import com.emfitsolutions.gopreach.platform.rememberPermissionRequester
 import com.emfitsolutions.gopreach.ui.components.AlertDialog
@@ -66,10 +67,21 @@ import java.io.File
 private const val TAG = "CoordinateImageCapture"
 
 /** What reading one picture produced. [text] is everything the recognizer saw, shown only so the person can check it. */
-private data class ImageReading(val candidates: List<CoordinateCandidate>, val readText: String, val name: String? = null, val aiNote: String? = null, val jpeg: ByteArray? = null)
+private data class ImageReading(
+    val candidates: List<CoordinateCandidate>,
+    val readText: String,
+    val name: String? = null,
+    val aiNote: String? = null,
+    /** A small copy of the picture, kept on the phone; sent to the AI reader only if the person asks for it. */
+    val jpeg: ByteArray? = null,
+    /** Location references that were recognised but could not be converted here (short Plus Code, short map link…). */
+    val unresolved: List<UnresolvedReference> = emptyList(),
+    val askingAi: Boolean = false,
+)
 
 /**
- * "Capture Coordinate" / "Choose Image" for Find Location. The picture is read on the phone (nothing is uploaded), the
+ * "Capture Coordinate" / "Choose Image" for Find Location. The picture is read on the phone (nothing is uploaded unless
+ * the person taps "Ask the AI reader", which sends a small copy to the GoPreach server), the
  * coordinates found in the visible text and the GPS tags the camera stored in the photo are listed as SEPARATE kinds of
  * candidate, and the person picks one: it is only put into the search box (shown on the map, editable, saved or cancelled
  * there) and is never saved here. A picture with nothing usable says so; no coordinate is ever invented.
@@ -94,10 +106,8 @@ fun CoordinateImageCapture(
         busy = true; failure = null
         scope.launch {
             val result = withContext(Dispatchers.Default) { runCatching { readImage(context, uri) } }
-            // The AI reader (server side) gives the name and any coordinates written in the picture; the text reader above still gives coordinates if it is unavailable.
-            val done = result.getOrNull()?.let { askAiReader(it, api) }
             busy = false
-            done?.let { reading = it }
+            result.getOrNull()?.let { reading = it }
             result.onFailure { Log.e(TAG, "Could not read the picture", it); failure = "The picture could not be read. Try another one, or type the coordinates." }
         }
     }
@@ -144,7 +154,7 @@ fun CoordinateImageCapture(
         }
         if (busy) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text("  Reading the picture with the AI reader…", style = MaterialTheme.typography.bodySmall)
+            Text("  Reading the picture on this phone…", style = MaterialTheme.typography.bodySmall)
         }
         if (permissionDenied) Text(
             "Camera permission was not given. Choose an existing picture instead, or type the coordinates.",
@@ -178,14 +188,9 @@ fun CoordinateImageCapture(
                     r.candidates.forEach { c ->
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    if (c.source == CoordinateSource.PHOTO_GPS_METADATA) "From the photo's GPS data (where it was taken)" else "Read from text in the picture (${c.format.label})",
-                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text("%.6f, %.6f".format(c.lat, c.lng), style = MaterialTheme.typography.titleMedium)
-                                if (c.source == CoordinateSource.VISIBLE_TEXT) Text("Read as: ${c.matchedText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                CoordinateCandidateDetails(c)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { reading = null; onPicked(c, readName.trim().ifBlank { null }) }) { Text("Use this") }
+                                    Button(onClick = { reading = null; onPicked(c, readName.trim().ifBlank { null }) }) { Text(if (c.needsConfirmation) "Confirm and use" else "Use this") }
                                     TextButton(onClick = {
                                         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                                             .setPrimaryClip(ClipData.newPlainText("Coordinates", "%.6f, %.6f".format(c.lat, c.lng)))
@@ -193,6 +198,16 @@ fun CoordinateImageCapture(
                                 }
                             }
                         }
+                    }
+                    r.unresolved.forEach { u ->
+                        Text("Found “${u.text}” (${u.format.label}): ${u.reason}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (r.jpeg != null) {
+                        // Only with the person's say-so: the picture leaves the phone for the GoPreach server.
+                        OutlinedButton(enabled = !r.askingAi, modifier = Modifier.fillMaxWidth(), onClick = {
+                            reading = r.copy(askingAi = true)
+                            scope.launch { reading = askAiReader(r, api).copy(askingAi = false) }
+                        }) { Text(if (r.askingAi) "Asking the AI reader…" else "Ask the AI reader (sends this picture to GoPreach)") }
                     }
                     ActionButton(ActionKind.Cancel, onClick = { reading = null }, label = "Cancel", modifier = Modifier.fillMaxWidth())
                 }
@@ -211,7 +226,8 @@ private fun readImage(context: Context, uri: Uri): ImageReading {
     } finally {
         recognizer.close()
     }
-    val fromText = CoordinateParser.findCandidates(text)
+    val parsed = CoordinateParser.read(text)
+    val fromText = parsed.candidates
     val gps = runCatching {
         context.contentResolver.openInputStream(uri)?.use { ExifInterface(it).latLong }
     }.getOrNull()?.let { (lat, lng) ->
@@ -221,7 +237,7 @@ private fun readImage(context: Context, uri: Uri): ImageReading {
     val ratio = minOf(1f, 1280f / maxOf(bitmap.width, bitmap.height))
     val small = Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1), (bitmap.height * ratio).toInt().coerceAtLeast(1), true)
     val jpeg = java.io.ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
-    return ImageReading(listOfNotNull(gps) + fromText, text, name = NameParser.find(text), jpeg = jpeg)
+    return ImageReading(listOfNotNull(gps) + fromText, text, name = NameParser.find(text), jpeg = jpeg, unresolved = parsed.unresolved)
 }
 
 /** Sends the picture to the server's AI reader. Failure never loses the text reader's result: the name is simply left for the person to type. */
@@ -229,14 +245,46 @@ private suspend fun askAiReader(r: ImageReading, api: com.emfitsolutions.gopreac
     val bytes = r.jpeg ?: return r
     return try {
         val reply = api.postJson("/v1/vision/read-place", kotlinx.serialization.json.buildJsonObject { put("imageBase64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)) })
-        if (reply.status != 200) return r.copy(jpeg = null)
+        if (reply.status != 200) return r.copy(jpeg = null, aiNote = "The AI reader could not read this picture.")
         fun prim(k: String) = (reply.body?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content
         val la = prim("lat")?.toDoubleOrNull(); val lo = prim("lng")?.toDoubleOrNull()
         val ai = if (la != null && lo != null && r.candidates.none { kotlin.math.abs(it.lat - la) < 0.0001 && kotlin.math.abs(it.lng - lo) < 0.0001 })
             CoordinateCandidate(la, lo, CoordinateFormat.DECIMAL, CoordinateSource.VISIBLE_TEXT, "read by the AI reader") else null
         r.copy(candidates = r.candidates + listOfNotNull(ai), name = prim("name")?.trim()?.takeIf { it.isNotEmpty() } ?: r.name, jpeg = null)
     } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e
-    } catch (e: Exception) { r.copy(jpeg = null) }
+    } catch (e: Exception) { r.copy(jpeg = null, aiNote = "The AI reader could not be reached. Check the connection, or type the name.") }
+}
+
+/**
+ * One reading, for the person to check against the picture: where it came from and in what form, the WGS 84 coordinates,
+ * how far off they can be, the system it was written in, what was read, and why it needs a look (never hidden).
+ */
+@Composable
+internal fun CoordinateCandidateDetails(c: CoordinateCandidate, showSource: Boolean = true) {
+    Text(
+        when {
+            c.source == CoordinateSource.PHOTO_GPS_METADATA -> "From the photo's GPS data (where it was taken)"
+            showSource -> "Read from text in the picture (${c.format.label})"
+            else -> c.format.label
+        },
+        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+    )
+    Text("%.6f, %.6f".format(c.lat, c.lng), style = MaterialTheme.typography.titleMedium)
+    val extra = listOfNotNull(
+        c.uncertaintyMeters?.let { "± ${formatMeters(it)}" },
+        c.datum.takeIf { it != "WGS 84" }?.let { "written in $it" },
+    )
+    if (extra.isNotEmpty()) Text(extra.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (c.source == CoordinateSource.VISIBLE_TEXT) Text("Read as: ${c.matchedText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    c.notes.forEach {
+        Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = if (c.needsConfirmation) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private fun formatMeters(m: Double): String = when {
+    m < 1 -> "under 1 m"
+    m < 1000 -> "${kotlin.math.round(m).toInt()} m"
+    else -> "%.1f km".format(m / 1000)
 }
 
 private fun decodeScaled(context: Context, uri: Uri, maxDimension: Int): Bitmap? {

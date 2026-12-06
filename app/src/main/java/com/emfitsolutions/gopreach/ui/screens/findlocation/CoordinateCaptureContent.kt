@@ -542,6 +542,8 @@ private fun ManualInputDialog(
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
+    // Readings of the text that need a look first (a corrected character, a guessed order, two possible hemispheres…).
+    var choices by remember { mutableStateOf<List<com.emfitsolutions.gopreach.domain.map.CoordinateCandidate>>(emptyList()) }
 
     fun submit() {
         val query = text.trim()
@@ -560,6 +562,12 @@ private fun ManualInputDialog(
             if (error == null) onFound(lat, lng)
             return
         }
+        // Every other written form: DMS, UTM, MGRS / USNG, PRS92, Plus Codes, geo: and map links… read on the phone.
+        val reading = com.emfitsolutions.gopreach.domain.map.CoordinateParser.read(query)
+        val sure = reading.candidates.singleOrNull()?.takeIf { !it.needsConfirmation }
+        if (sure != null) { onFound(sure.lat, sure.lng); return }
+        if (reading.candidates.isNotEmpty()) { choices = reading.candidates; return }
+        reading.unresolved.firstOrNull()?.let { error = it.reason; return }
         searching = true
         scope.launch {
             val found = runCatching { geocode(query) }.getOrNull()
@@ -574,20 +582,33 @@ private fun ManualInputDialog(
         onDismissRequest = onDismiss,
         title = { Text("Input GPS Manually") },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it; error = null },
-                label = { Text("Coordinates or Address") },
-                placeholder = { Text("e.g. 16.5197, 121.1810") },
-                singleLine = true,
-                enabled = !searching,
-                isError = error != null,
-                supportingText = { Text(error ?: "Latitude, longitude — or a place name to look up.") },
-                trailingIcon = { if (searching) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) },
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { submit() }),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it; error = null; choices = emptyList() },
+                    label = { Text("Coordinates or Address") },
+                    placeholder = { Text("e.g. 16.5197, 121.1810") },
+                    singleLine = true,
+                    enabled = !searching,
+                    isError = error != null,
+                    supportingText = { Text(error ?: "Latitude, longitude (also DMS, UTM, MGRS, PRS92, Plus Code or a map link) — or a place name to look up.") },
+                    trailingIcon = { if (searching) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { submit() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (choices.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (choices.size == 1) "Please check this reading before using it." else "This can be read in more than one way. Pick the right one.", style = MaterialTheme.typography.bodySmall)
+                    choices.forEach { c ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                CoordinateCandidateDetails(c, showSource = false)
+                                TextButton(onClick = { onFound(c.lat, c.lng) }) { Text("Confirm and use") }
+                            }
+                        }
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(onClick = ::submit, enabled = !searching) {
