@@ -810,6 +810,14 @@
     "date": "2026-12-06",
     "notes": "House Holder Records (information only) now follows the official HOUSE HOLDER RECORDS template: Date, Assigned Publisher, Field Service Group and place lines; NO., Name, Status, Gender, Last Visit, Elapse Days, Visited By and Remarks columns with the header on every page; and the House holder Summary. Files are named after the publisher or the FS Group.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.69",
+    "versionCode": 302,
+    "date": "2026-12-06",
+    "notes": "House Holder Records (information only) is now landscape and has a Coordinates column after Visited By; tapping the coordinates in the PDF or the preview opens Google Maps. The report preview now has pinch zoom, zoom in/out, Fit to Width, Fit to Page, Reset and page navigation. Printing uses the report's own paper.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
