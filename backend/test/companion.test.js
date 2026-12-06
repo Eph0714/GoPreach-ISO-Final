@@ -175,6 +175,19 @@ test('me: an FS Group Overseer gets the role and the group\'s publishers (Group 
   assert.equal(wide.groupMembers, null);
 });
 
+test('me: the person\'s own FS Group territory (place names only), never another group\'s', async () => {
+  await put('territoryAssignments', 'ta1', { congregationId: 'congA', groupId: 'g1', provinceId: 50, provinceName: 'Nueva Vizcaya', muncityId: 5012, muncityName: 'Solano' });
+  await put('territoryAssignmentBarangays', 'tb1', { congregationId: 'congA', assignmentId: 'ta1', groupId: 'g1', provinceId: 50, muncityId: 5012, muncityName: 'Solano', barangayId: 501201, barangayName: 'Roxas' });
+  await put('territoryAssignments', 'ta2', { congregationId: 'congA', groupId: 'g2', provinceId: 50, provinceName: 'Nueva Vizcaya', muncityId: 5003, muncityName: 'Bayombong' });
+  await put('territoryAssignmentBarangays', 'tb2', { congregationId: 'congA', assignmentId: 'ta2', groupId: 'g2', provinceId: 50, muncityId: 5003, muncityName: 'Bayombong', barangayId: 500301, barangayName: 'Don Mariano Marcos' });
+  const go = await login('go0001', 'Overseer1');
+  const me = (await getJ('/v1/companion/me', go.accessToken)).body;
+  assert.deepEqual(me.territories, [{ provinceId: 50, province: 'Nueva Vizcaya', municipalityId: 5012, municipality: 'Solano', barangayId: 501201, barangay: 'Roxas' }]);
+  const sec = await login('sec001', 'Secretary1');
+  const wide = (await getJ('/v1/companion/me', sec.accessToken)).body;
+  assert.ok(!wide.territories.some((t) => t.municipality === 'Solano'), 'not a member of g1: no g1 territory');
+});
+
 test('report-log: a group officer\'s consolidated report is audited (counts only); nobody else may write one', async () => {
   const go = await login('go0001', 'Overseer1');
   const body = { action: 'export', scope: 'Entire Field Service Group', content: 'Include Complete Visit History', format: 'pdf', publishers: 2, householders: 1, visits: 1, offline: true };

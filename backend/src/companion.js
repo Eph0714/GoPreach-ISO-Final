@@ -326,8 +326,25 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
           groupMembers.push({ personId: id, name: displayName(d), firstName: d.firstName ?? '', middleInitial: d.middleInitial ?? null, lastName: d.lastName ?? '', extensionName: d.extensionName ?? null });
         }
       }
+      // The FS Group's assigned territory (place names only, of the person's own group): the default Municipality / Barangay choices of the
+      // Householder Records filters, the same ones GoPreach offers. Nobody gets another group's territory.
+      const territories = [];
+      if (group && !group.deleted && actor.congregationId) {
+        const assignments = (await list('territoryAssignments', actor.congregationId)).filter((r) => !r.deleted && r.data?.groupId === groupId);
+        const provinces = new Map(assignments.map((r) => [r.id, str(r.data.provinceName, 120)]));
+        for (const r of await list('territoryAssignmentBarangays', actor.congregationId)) {
+          const c = r.data ?? {};
+          if (r.deleted || c.groupId !== groupId || !c.muncityName || !c.barangayName) continue;
+          territories.push({
+            provinceId: Number(c.provinceId) || null, province: provinces.get(c.assignmentId) ?? '',
+            municipalityId: Number(c.muncityId) || null, municipality: str(c.muncityName, 120),
+            barangayId: Number(c.barangayId) || null, barangay: str(c.barangayName, 120),
+          });
+        }
+      }
       res.json({
         personId: req.personId,
+        territories,
         name: displayName(p), firstName: p.firstName ?? '', middleInitial: p.middleInitial ?? null, lastName: p.lastName ?? '', extensionName: p.extensionName ?? null,
         congregationId: actor.congregationId, congregation: await congregationName(actor.congregationId),
         groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null, groupRole, groupMembers,

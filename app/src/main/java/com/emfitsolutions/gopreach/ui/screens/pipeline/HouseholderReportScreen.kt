@@ -174,6 +174,8 @@ fun HouseholderReportScreen(
     var selectedHouseholders by remember { mutableStateOf(initialHouseholderIds) }
     var selectedPublishers by remember { mutableStateOf(initialPublisherIds) }
     var filter by remember { mutableStateOf(initialFilter) }
+    // The FS Group's territory: the default places of the Filtered Records choice.
+    LaunchedEffect(state.assigned) { filter = filter.copy(assigned = state.assigned) }
     var query by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(HouseholderReportType.RECORDS_ONLY) }
     var sort by remember { mutableStateOf(HouseholderReportSort.STATUS) }

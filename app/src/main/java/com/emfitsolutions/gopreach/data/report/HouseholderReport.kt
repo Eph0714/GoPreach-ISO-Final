@@ -43,6 +43,7 @@ enum class HouseholderReportSort(val label: String, val groupOnly: Boolean = fal
     STATUS("Current Status"),
     NAME("Householder Name"),
     PUBLISHER("Assigned Publisher", groupOnly = true),
+    LOCATION("Location"),
     DATE_CREATED("Date Created (oldest first)"),
     LAST_VISIT("Last Visit Date (latest first)"),
 }
@@ -183,7 +184,6 @@ enum class VisitRecordsFilter(val label: String) {
     WITHOUT("Without Visit Records"),
 }
 
-private fun String?.placeKey() = this.clean().lowercase(Locale.ROOT)
 
 /** The search and filters of the Householder Records pages. Every field narrows; the defaults match everything. */
 data class HouseholderRecordFilter(
@@ -197,16 +197,30 @@ data class HouseholderRecordFilter(
     val visitRecords: VisitRecordsFilter = VisitRecordsFilter.ANY,
     /** FS Group officers only: one assigned publisher. */
     val publisherId: String? = null,
+    /** All / Municipality / Barangay (see HouseholderPlaceFilter.kt). */
+    val filterBy: PlaceFilterBy = PlaceFilterBy.ALL,
+    val territory: TerritoryScope = TerritoryScope.ASSIGNED,
+    /** The FS Group's assigned territory: what Assigned Territories Only keeps to. Empty: none assigned (or not known). */
+    val assigned: List<TerritoryPlace> = emptyList(),
 ) {
-    val isActive: Boolean get() = this != HouseholderRecordFilter()
+    /** Something narrows the records (the territory list alone does not). */
+    val isActive: Boolean get() = copy(assigned = emptyList(), territory = TerritoryScope.ASSIGNED) != HouseholderRecordFilter() || placeNarrows
+
+    /** Municipality / Barangay with Assigned Territories Only keeps to the assigned places even with "All". */
+    private val placeNarrows: Boolean
+        get() = filterBy != PlaceFilterBy.ALL && territory == TerritoryScope.ASSIGNED && assigned.isNotEmpty()
+
+    /** Back to everything, keeping the territory the dropdowns are built from. */
+    fun cleared(): HouseholderRecordFilter = HouseholderRecordFilter(assigned = assigned)
 
     fun matches(e: HouseholderReportEntry, now: Long): Boolean {
         val p = e.person
         return (stage == null || p.pipelineStage == stage) &&
             matchesReportSearch(p, query, e.assignedPublisher) &&
-            (province == null || p.province.placeKey() == province.placeKey()) &&
-            (municipality == null || p.cityMunicipality.placeKey() == municipality.placeKey()) &&
-            (barangay == null || p.barangay.placeKey() == barangay.placeKey()) &&
+            (province == null || sameProvince(p.province, province)) &&
+            (municipality == null || samePlace(p.cityMunicipality, municipality)) &&
+            (barangay == null || samePlace(p.barangay, barangay)) &&
+            (!placeNarrows || inAssignedTerritory(p, assigned, barangayLevel = filterBy == PlaceFilterBy.BARANGAY)) &&
             lastVisit.matches(e.lastVisitDate, now) &&
             when (visitRecords) {
                 VisitRecordsFilter.ANY -> true
@@ -220,6 +234,7 @@ data class HouseholderRecordFilter(
     fun describe(names: Map<String, String>): String = buildList {
         stage?.let { add("Status: ${it.reportLabel()}") }
         query.trim().takeIf { it.isNotEmpty() }?.let { add("Search: \"$it\"") }
+        addAll(placeDescription())
         province?.let { add("Province: $it") }
         municipality?.let { add("Municipality/City: $it") }
         barangay?.let { add("Barangay: $it") }
@@ -273,6 +288,9 @@ fun HouseholderReportSort.comparator(): Comparator<HouseholderReportEntry> = whe
     HouseholderReportSort.STATUS -> compareBy<HouseholderReportEntry> { reportStages.indexOf(it.person.pipelineStage) }.then(byName)
     HouseholderReportSort.NAME -> byName
     HouseholderReportSort.PUBLISHER -> compareBy<HouseholderReportEntry> { publisherKey(it) }.then(byName)
+    HouseholderReportSort.LOCATION -> compareBy<HouseholderReportEntry>(
+        { normalizePlace(it.person.province) }, { normalizePlace(it.person.cityMunicipality) }, { normalizePlace(it.person.barangay) },
+    ).then(byName)
     HouseholderReportSort.DATE_CREATED -> compareBy<HouseholderReportEntry> { it.person.createdAt <= 0 }.thenBy { it.person.createdAt }.then(byName)
     HouseholderReportSort.LAST_VISIT -> compareBy<HouseholderReportEntry> { it.lastVisitDate == null }.thenByDescending { it.lastVisitDate ?: 0L }.then(byName)
 }

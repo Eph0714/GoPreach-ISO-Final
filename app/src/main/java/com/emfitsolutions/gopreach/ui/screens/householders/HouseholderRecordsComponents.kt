@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,10 +51,20 @@ import com.emfitsolutions.gopreach.data.model.PipelineStage
 import com.emfitsolutions.gopreach.data.report.HouseholderRecordFilter
 import com.emfitsolutions.gopreach.data.report.HouseholderReportEntry
 import com.emfitsolutions.gopreach.data.report.HouseholderReportPdf
+import com.emfitsolutions.gopreach.data.report.HouseholderReportSort
+import com.emfitsolutions.gopreach.data.report.PlaceFilterBy
+import com.emfitsolutions.gopreach.data.report.PlaceOption
+import com.emfitsolutions.gopreach.data.report.TerritoryScope
+import com.emfitsolutions.gopreach.data.report.barangayOptions
+import com.emfitsolutions.gopreach.data.report.municipalityOptions
+import com.emfitsolutions.gopreach.data.report.normalizePlace
+import com.emfitsolutions.gopreach.data.report.placeOptionKey
 import com.emfitsolutions.gopreach.data.report.LOCATION_NOT_RECORDED
 import com.emfitsolutions.gopreach.data.report.LastVisitFilter
 import com.emfitsolutions.gopreach.data.report.VisitRecordsFilter
+import com.emfitsolutions.gopreach.data.report.formatReportDate
 import com.emfitsolutions.gopreach.data.report.householderLocation
+import com.emfitsolutions.gopreach.data.report.reportCoordinates
 import com.emfitsolutions.gopreach.data.report.reportLabel
 import com.emfitsolutions.gopreach.data.report.reportName
 import com.emfitsolutions.gopreach.data.report.reportStages
@@ -114,9 +126,12 @@ internal fun HouseholderTile(
     selected: Boolean?,
     onSelect: (Boolean) -> Unit = {},
     onOpen: (() -> Unit)? = null,
+    /** Opens the record at its Visit History; with [onOpen], the row gets "Details" and "Visit History" buttons. */
+    onHistory: (() -> Unit)? = null,
 ) {
     val p = e.person
     val location = householderLocation(p)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
@@ -144,6 +159,16 @@ internal fun HouseholderTile(
                 location, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp),
                 color = if (location == LOCATION_NOT_RECORDED) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                "GPS: ${reportCoordinates(p)}  ·  Last visit: ${e.lastVisitDate?.let { formatReportDate(it) } ?: "None"}",
+                style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+            )
+            if (onOpen != null && onHistory != null) Row(Modifier.padding(top = 2.dp)) {
+                TextButton(onClick = onOpen, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.heightIn(min = 30.dp)) { Text("View Details", style = MaterialTheme.typography.labelMedium) }
+                TextButton(onClick = onHistory, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.heightIn(min = 30.dp)) {
+                    Text("Visit History (${e.visitCount})", style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }
@@ -179,17 +204,57 @@ internal fun OptionDropdown(label: String, value: String?, options: List<String>
     }
 }
 
-private fun String?.cleanPlace(): String? = this?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && !it.equals("null", true) }
-
-private fun distinctPlaces(values: List<String?>): List<String> =
-    values.mapNotNull { it.cleanPlace() }.distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
-
-private fun String?.samePlace(other: String?) = this.cleanPlace()?.lowercase(Locale.ROOT) == other.cleanPlace()?.lowercase(Locale.ROOT)
+/**
+ * A labelled dropdown whose list can be searched: [allLabel] (null) first, then [options] as (key, label). A search box
+ * appears at the top of a long list and narrows it as the person types.
+ */
+@Composable
+internal fun SearchableDropdown(
+    label: String,
+    selectedKey: String?,
+    allLabel: String,
+    options: List<Pair<String, String>>,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var open by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    val current = options.firstOrNull { it.first == selectedKey }?.second
+    Box(modifier) {
+        OutlinedButton(onClick = { search = ""; open = true }, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(current ?: allLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current != null) FontWeight.Bold else FontWeight.Normal)
+            }
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 360.dp)) {
+            if (options.size > 7) {
+                OutlinedTextField(
+                    value = search, onValueChange = { search = it }, singleLine = true,
+                    placeholder = { Text("Search $label".lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() }) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    modifier = Modifier.padding(horizontal = 8.dp).width(260.dp),
+                )
+            }
+            DropdownMenuItem(text = { Text(allLabel, fontWeight = if (selectedKey == null) FontWeight.Bold else FontWeight.Normal) }, onClick = { open = false; onSelect(null) })
+            val words = search.lowercase(Locale.ROOT).split(' ').filter { it.isNotBlank() }
+            options.filter { (_, l) -> words.all { l.lowercase(Locale.ROOT).contains(it) } }.forEach { (k, l) ->
+                DropdownMenuItem(
+                    text = { Text(l, fontWeight = if (k == selectedKey) FontWeight.Bold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    onClick = { open = false; onSelect(k) },
+                )
+            }
+        }
+    }
+}
 
 /**
- * The search and filters of the Householder Records pages and of a Filtered Records export: status, name, province,
- * municipality, barangay (each list only offers places of the records inside), last visit date, with / without visit
- * records, and — for an FS Group officer — the assigned publisher. [entries] are the authorized records only.
+ * The filters of the Householder Records pages and of a Filtered Records export, all working together:
+ * Filter By (All / Municipality / Barangay) with the Territory Scope and the cascading Municipality → Barangay lists
+ * (the FS Group's assigned territory by default, or every place with a record), the assigned publisher (FS Group
+ * officers), the status, the last visit date and whether there are visit records; and, where given, the sort order.
+ * [entries] are the authorized records only, so no choice here can reach a record the person may not see.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -199,58 +264,134 @@ internal fun HouseholderFilterPanel(
     entries: List<HouseholderReportEntry>,
     publishers: List<PublisherSummaryRow>?,
     showSearch: Boolean = true,
+    sort: HouseholderReportSort? = null,
+    onSort: ((HouseholderReportSort) -> Unit)? = null,
 ) {
+    val people = entries.map { it.person }
+    val hasTerritory = filter.assigned.isNotEmpty()
+    val territory = if (hasTerritory) filter.territory else TerritoryScope.ALL
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (showSearch) HouseholderSearchField(filter.query) { onChange(filter.copy(query = it)) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf<PipelineStage?>(null) + reportStages).forEach { s ->
-                val count = if (s == null) entries.size else entries.count { it.person.pipelineStage == s }
-                FilterChip(
-                    selected = filter.stage == s,
-                    onClick = { onChange(filter.copy(stage = s)) },
-                    label = { Text("${statusFilterLabel(s)} ($count)") },
-                    leadingIcon = if (s == null) null else ({ Box(Modifier.size(10.dp).background(stageColor(s), RoundedCornerShape(5.dp))) }),
-                )
-            }
-        }
-        val people = entries.map { it.person }
-        val provinces = distinctPlaces(people.map { it.province })
-        val municipalities = distinctPlaces(people.filter { filter.province == null || it.province.samePlace(filter.province) }.map { it.cityMunicipality })
-        val barangays = distinctPlaces(
-            people.filter { (filter.province == null || it.province.samePlace(filter.province)) && (filter.municipality == null || it.cityMunicipality.samePlace(filter.municipality)) }
-                .map { it.barangay },
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OptionDropdown("Province", filter.province, provinces, { onChange(filter.copy(province = it, municipality = null, barangay = null)) }, Modifier.weight(1f))
-            OptionDropdown("Municipality / City", filter.municipality, municipalities, { onChange(filter.copy(municipality = it, barangay = null)) }, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OptionDropdown("Barangay", filter.barangay, barangays, { onChange(filter.copy(barangay = it)) }, Modifier.weight(1f))
-            OptionDropdown(
-                "Last Visit Date", filter.lastVisit.takeIf { it != LastVisitFilter.ANY }?.label,
-                LastVisitFilter.entries.drop(1).map { it.label },
-                { v -> onChange(filter.copy(lastVisit = LastVisitFilter.entries.firstOrNull { it.label == v } ?: LastVisitFilter.ANY)) },
+            SearchableDropdown(
+                "Filter By", filter.filterBy.takeIf { it != PlaceFilterBy.ALL }?.name, PlaceFilterBy.ALL.label,
+                PlaceFilterBy.entries.drop(1).map { it.name to it.label },
+                { k -> onChange(filter.copy(filterBy = k?.let { PlaceFilterBy.valueOf(it) } ?: PlaceFilterBy.ALL, province = null, municipality = null, barangay = null)) },
                 Modifier.weight(1f),
             )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OptionDropdown(
-                "Visit Records", filter.visitRecords.takeIf { it != VisitRecordsFilter.ANY }?.label,
-                VisitRecordsFilter.entries.drop(1).map { it.label },
-                { v -> onChange(filter.copy(visitRecords = VisitRecordsFilter.entries.firstOrNull { it.label == v } ?: VisitRecordsFilter.ANY)) },
-                Modifier.weight(1f),
-            )
-            if (publishers != null) {
-                val names = publishers.map { it.name }
-                OptionDropdown(
-                    "Assigned Publisher", publishers.firstOrNull { it.publisherId == filter.publisherId }?.name, names,
-                    { v -> onChange(filter.copy(publisherId = publishers.firstOrNull { it.name == v }?.publisherId)) },
+            if (filter.filterBy != PlaceFilterBy.ALL && hasTerritory) {
+                SearchableDropdown(
+                    "Territory Scope", filter.territory.takeIf { it != TerritoryScope.ASSIGNED }?.name, TerritoryScope.ASSIGNED.label,
+                    listOf(TerritoryScope.ALL.name to TerritoryScope.ALL.label),
+                    { k -> onChange(filter.copy(territory = if (k == null) TerritoryScope.ASSIGNED else TerritoryScope.ALL, province = null, municipality = null, barangay = null)) },
                     Modifier.weight(1f),
                 )
             } else {
                 Spacer(Modifier.weight(1f))
             }
         }
-        if (filter.isActive) TextButton(onClick = { onChange(HouseholderRecordFilter()) }) { Text("Clear all filters") }
+        if (filter.filterBy != PlaceFilterBy.ALL) {
+            val municipalities = municipalityOptions(filter.assigned, people, territory)
+            val selectedMunicipality = municipalities.firstOrNull { filter.municipality != null && samePlaceOption(it, filter.province, filter.municipality, null) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SearchableDropdown(
+                    "Municipality", selectedMunicipality?.key, "All Municipalities", municipalities.map { it.key to it.label },
+                    { k ->
+                        val o = municipalities.firstOrNull { it.key == k }
+                        onChange(filter.copy(province = o?.province?.takeIf { it.isNotBlank() }, municipality = o?.municipality, barangay = null))
+                    },
+                    Modifier.weight(1f),
+                )
+                if (filter.filterBy == PlaceFilterBy.BARANGAY) {
+                    val barangays = barangayOptions(filter.assigned, people, territory, selectedMunicipality)
+                    val selectedBarangay = barangays.firstOrNull { filter.barangay != null && samePlaceOption(it, filter.province, filter.municipality ?: it.municipality, filter.barangay) }
+                    SearchableDropdown(
+                        "Barangay", selectedBarangay?.key, "All Barangays", barangays.map { it.key to it.label },
+                        { k ->
+                            val o = barangays.firstOrNull { it.key == k }
+                            onChange(
+                                if (o == null) filter.copy(province = selectedMunicipality?.province?.takeIf { it.isNotBlank() }, municipality = selectedMunicipality?.municipality, barangay = null)
+                                else filter.copy(province = o.province.takeIf { it.isNotBlank() }, municipality = o.municipality, barangay = o.barangay),
+                            )
+                        },
+                        Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+            if (!hasTerritory) Text(
+                "No territory is assigned to your FS Group, so the places of your records are listed.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val withSort = sort != null && onSort != null
+        if (publishers != null || withSort) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (publishers != null) PublisherDropdown(filter, onChange, publishers, Modifier.weight(1f))
+                if (withSort) SortDropdown(sort!!, onSort!!, groupReport = publishers != null, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf<PipelineStage?>(null) + reportStages).forEach { s ->
+                val count = if (s == null) entries.size else entries.count { it.person.pipelineStage == s }
+                FilterChip(
+                    selected = filter.stage == s,
+                    onClick = { onChange(filter.copy(stage = s)) },
+                    label = { Text(if (s == null) "All Statuses ($count)" else "${statusFilterLabel(s)} ($count)") },
+                    leadingIcon = if (s == null) null else ({ Box(Modifier.size(10.dp).background(stageColor(s), RoundedCornerShape(5.dp))) }),
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OptionDropdown(
+                "Last Visit Date", filter.lastVisit.takeIf { it != LastVisitFilter.ANY }?.label,
+                LastVisitFilter.entries.drop(1).map { it.label },
+                { v -> onChange(filter.copy(lastVisit = LastVisitFilter.entries.firstOrNull { it.label == v } ?: LastVisitFilter.ANY)) },
+                Modifier.weight(1f),
+            )
+            OptionDropdown(
+                "Visit Records", filter.visitRecords.takeIf { it != VisitRecordsFilter.ANY }?.label,
+                VisitRecordsFilter.entries.drop(1).map { it.label },
+                { v -> onChange(filter.copy(visitRecords = VisitRecordsFilter.entries.firstOrNull { it.label == v } ?: VisitRecordsFilter.ANY)) },
+                Modifier.weight(1f),
+            )
+        }
+        if (filter.isActive) TextButton(onClick = { onChange(filter.cleared()) }) {
+            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Clear All Filters")
+        }
     }
+}
+
+private fun samePlaceOption(o: PlaceOption, province: String?, municipality: String?, barangay: String?): Boolean =
+    o.key == placeOptionKey(province ?: o.province, municipality, barangay ?: o.barangay) ||
+        (normalizePlace(o.municipality) == normalizePlace(municipality) && (barangay == null || normalizePlace(o.barangay) == normalizePlace(barangay)) &&
+            (province == null || normalizePlace(province) == normalizePlace(o.province)))
+
+@Composable
+private fun PublisherDropdown(filter: HouseholderRecordFilter, onChange: (HouseholderRecordFilter) -> Unit, publishers: List<PublisherSummaryRow>, modifier: Modifier) {
+    SearchableDropdown(
+        "Publisher", filter.publisherId, "All Publishers", publishers.map { it.publisherId to it.name },
+        { id -> onChange(filter.copy(publisherId = id)) }, modifier,
+    )
+}
+
+@Composable
+internal fun SortDropdown(sort: HouseholderReportSort, onSort: (HouseholderReportSort) -> Unit, groupReport: Boolean, modifier: Modifier) {
+    val sorts = listOf(HouseholderReportSort.NAME, HouseholderReportSort.PUBLISHER, HouseholderReportSort.LOCATION, HouseholderReportSort.STATUS, HouseholderReportSort.LAST_VISIT)
+        .filter { groupReport || !it.groupOnly }
+    SearchableDropdown(
+        "Sort By", sort.name.takeIf { sort != HouseholderReportSort.STATUS }, recordSortLabel(HouseholderReportSort.STATUS),
+        sorts.filter { it != HouseholderReportSort.STATUS }.map { it.name to recordSortLabel(it) },
+        { k -> onSort(k?.let { HouseholderReportSort.valueOf(it) } ?: HouseholderReportSort.STATUS) }, modifier,
+    )
+}
+
+internal fun recordSortLabel(s: HouseholderReportSort): String = when (s) {
+    HouseholderReportSort.NAME -> "Householder Name"
+    HouseholderReportSort.PUBLISHER -> "Publisher Name"
+    HouseholderReportSort.LOCATION -> "Location"
+    HouseholderReportSort.STATUS -> "Status"
+    HouseholderReportSort.LAST_VISIT -> "Most Recent Visit"
+    HouseholderReportSort.DATE_CREATED -> s.label
 }

@@ -11,6 +11,9 @@ import com.emfitsolutions.gopreach.data.report.HouseholderReportData
 import com.emfitsolutions.gopreach.data.report.HouseholderReportEntry
 import com.emfitsolutions.gopreach.data.report.HouseholderReportFormat
 import com.emfitsolutions.gopreach.data.report.StatusCounts
+import com.emfitsolutions.gopreach.data.report.TerritoryPlace
+import com.emfitsolutions.gopreach.data.report.territoryPlaces
+import com.emfitsolutions.gopreach.data.repository.TerritoryAssignmentRepository
 import com.emfitsolutions.gopreach.data.report.auditDescription
 import com.emfitsolutions.gopreach.data.report.householderEntries
 import com.emfitsolutions.gopreach.data.repository.AuditLogRepository
@@ -44,7 +47,12 @@ data class HouseholderRecordsState(
     val groupName: String? = null,
     /** Group mode: every member of the FS Group (members without records show zeros). Own mode: the person alone. */
     val publishers: List<PublisherSummaryRow> = emptyList(),
+    /** The FS Group's assigned territory (the officer's group, or the publisher's own): the default places of the filters. */
+    val assigned: List<TerritoryPlace> = emptyList(),
     val loaded: Boolean = false,
+    /** The FS Group whose territory is the default of the place filters. */
+    val ownGroupId: String? = null,
+    val ownCongregationId: String? = null,
 ) {
     val counts: StatusCounts by lazy { StatusCounts.of(entries.map { it.person }) }
     val visitCount: Int get() = entries.sumOf { it.visitCount }
@@ -65,6 +73,7 @@ class HouseholderRecordsViewModel(
     private val personRepository: PersonRepository,
     private val congregationRepository: CongregationRepository,
     private val auditLogRepository: AuditLogRepository,
+    private val territoryAssignmentRepository: TerritoryAssignmentRepository,
 ) : ViewModel() {
 
     /** Keeps the visits on this device current while a Householder Records page is open. Offline, the saved ones are used. */
@@ -93,7 +102,12 @@ class HouseholderRecordsViewModel(
             personRepository.observeAll().map { list -> list.associate { it.id to it.fullName.trim() } },
             congregationRepository.observeAll().map { list -> list.associate { it.id to it.name } },
         ) { records, groups, assignments, people, congregations -> Base(records, groups, assignments, people, congregations) }
-        return combine(base, visitRepository.observeAllVisits()) { b, visits -> build(personId, wanted, congregationId, b, visits) }
+        val territory = combine(territoryAssignmentRepository.observeAssignments(), territoryAssignmentRepository.observeBarangayClaims()) { a, c -> a to c }
+        return combine(base, visitRepository.observeAllVisits(), territory) { b, visits, (assignments, claims) ->
+            val state = build(personId, wanted, congregationId, b, visits)
+            val groupIds = setOfNotNull(state.access.group?.id ?: state.ownGroupId)
+            state.copy(assigned = territoryPlaces(groupIds, assignments.filter { it.congregationId == state.ownCongregationId || state.ownCongregationId == null }, claims))
+        }
     }
 
     private fun build(personId: String, wanted: HouseholderRecordAccess.Mode, congregationId: String?, b: Base, visits: List<Visit>): HouseholderRecordsState {
@@ -133,6 +147,8 @@ class HouseholderRecordsViewModel(
             groupName = ownGroup?.name,
             publishers = publishers,
             loaded = true,
+            ownGroupId = ownGroup?.id,
+            ownCongregationId = ownGroup?.congregationId ?: congregationId,
         )
     }
 
