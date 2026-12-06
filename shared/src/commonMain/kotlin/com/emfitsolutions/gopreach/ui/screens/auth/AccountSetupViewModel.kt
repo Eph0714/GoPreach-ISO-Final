@@ -17,10 +17,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Where "Set up my account" is. */
-enum class SetupStep { FIND, WAITING, ENDED, CREATE, DONE }
+enum class AccountSetupStep { FIND, WAITING, ENDED, CREATE, DONE }
 
 data class AccountSetupUiState(
-    val step: SetupStep = SetupStep.FIND,
+    val step: AccountSetupStep = AccountSetupStep.FIND,
     val firstName: String = "",
     val middleName: String = "",
     val lastName: String = "",
@@ -29,7 +29,7 @@ data class AccountSetupUiState(
     val candidates: List<SetupCandidate>? = null,
     val picked: SetupCandidate? = null,
     val ticket: SetupTicket? = null,
-    /** Why the request ended (denied or expired), shown on [SetupStep.ENDED]. */
+    /** Why the request ended (denied or expired), shown on [AccountSetupStep.ENDED]. */
     val endedMessage: String? = null,
     val username: String = "",
     val password: String = "",
@@ -51,7 +51,7 @@ class AccountSetupViewModel(private val authRepository: AuthRepository) : ViewMo
     init {
         // A request sent earlier (the app was closed while waiting) carries on where it was.
         authRepository.savedSetupTicket()?.let { t ->
-            _uiState.update { it.copy(step = SetupStep.WAITING, ticket = t) }
+            _uiState.update { it.copy(step = AccountSetupStep.WAITING, ticket = t) }
             startPolling()
         }
     }
@@ -93,7 +93,7 @@ class AccountSetupViewModel(private val authRepository: AuthRepository) : ViewMo
         viewModelScope.launch {
             try {
                 val t = authRepository.setupRequest(c)
-                _uiState.update { it.copy(busy = false, step = SetupStep.WAITING, ticket = t) }
+                _uiState.update { it.copy(busy = false, step = AccountSetupStep.WAITING, ticket = t) }
                 startPolling()
             } catch (e: Throwable) { fail(e) }
         }
@@ -115,11 +115,11 @@ class AccountSetupViewModel(private val authRepository: AuthRepository) : ViewMo
     /** True while still waiting. */
     private suspend fun check(): Boolean {
         val t = _uiState.value.ticket ?: return false
-        if (_uiState.value.step != SetupStep.WAITING) return false
+        if (_uiState.value.step != AccountSetupStep.WAITING) return false
         val status = try { authRepository.setupStatus(t) } catch (e: CancellationException) { throw e } catch (_: Throwable) { return true } // offline: keep waiting
         return when (status) {
             SetupStatus.PENDING -> true
-            SetupStatus.APPROVED -> { _uiState.update { it.copy(step = SetupStep.CREATE, error = null) }; false }
+            SetupStatus.APPROVED -> { _uiState.update { it.copy(step = AccountSetupStep.CREATE, error = null) }; false }
             SetupStatus.DENIED -> { end("Your request was not approved. Ask the Secretary or your FS Group Overseer about your publisher record."); false }
             SetupStatus.EXPIRED -> { end("Your request expired or was already used. Send a new one."); false }
         }
@@ -127,7 +127,7 @@ class AccountSetupViewModel(private val authRepository: AuthRepository) : ViewMo
 
     private fun end(message: String) {
         authRepository.forgetSetupTicket()
-        _uiState.update { it.copy(step = SetupStep.ENDED, endedMessage = message, ticket = null) }
+        _uiState.update { it.copy(step = AccountSetupStep.ENDED, endedMessage = message, ticket = null) }
     }
 
     fun cancelRequest() {
@@ -164,7 +164,7 @@ class AccountSetupViewModel(private val authRepository: AuthRepository) : ViewMo
         viewModelScope.launch {
             try {
                 authRepository.setupCreate(t, username, s.password)
-                _uiState.update { it.copy(busy = false, step = SetupStep.DONE, password = "", confirm = "") }
+                _uiState.update { it.copy(busy = false, step = AccountSetupStep.DONE, password = "", confirm = "") }
             } catch (e: SetupFailure.NotApproved) {
                 end("This request can no longer be used. Send a new one.")
                 _uiState.update { it.copy(busy = false) }

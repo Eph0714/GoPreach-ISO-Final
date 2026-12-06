@@ -63,15 +63,15 @@ fun AccountSetupScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             when (s.step) {
-                SetupStep.FIND -> FindStep(s, viewModel)
-                SetupStep.WAITING -> WaitingStep(s, viewModel)
-                SetupStep.ENDED -> {
+                AccountSetupStep.FIND -> FindStep(s, viewModel)
+                AccountSetupStep.WAITING -> WaitingStep(s, viewModel)
+                AccountSetupStep.ENDED -> {
                     Text(s.endedMessage.orEmpty(), style = MaterialTheme.typography.bodyLarge)
                     Button(onClick = viewModel::startAgain, modifier = Modifier.fillMaxWidth()) { Text("Start Again") }
                     TextButton(onClick = onBack) { Text("Back to Login") }
                 }
-                SetupStep.CREATE -> CreateStep(s, viewModel)
-                SetupStep.DONE -> {
+                AccountSetupStep.CREATE -> CreateStep(s, viewModel)
+                AccountSetupStep.DONE -> {
                     Text("Your username is ready", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Sign in with ${s.username.trim()} and the password you chose. The same sign-in works in the Ministry Coordinates Tracker app.", style = MaterialTheme.typography.bodyLarge)
                     Button(onClick = { onDone(s.username.trim()) }, modifier = Modifier.fillMaxWidth()) { Text("Go to Sign In") }
