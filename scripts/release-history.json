@@ -826,6 +826,14 @@
     "date": "2026-12-06",
     "notes": "Coordinate reader: Find Location now reads UTM, MGRS/USNG, UPS, PRS92 (PTM zones I-V), Plus Codes, geohash, Maidenhead, geo: links and map links, besides decimal, DMS and DDM, all on the phone. Readings with a corrected character, a reversed pair or two possible hemispheres must be confirmed and show why. The AI reader runs only when you tap it.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.71",
+    "versionCode": 304,
+    "date": "2026-12-06",
+    "notes": "Visited By on Searching, Return Visit and Bible Study records and visits: one or more names, starting with your own; shown in details and reports.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
