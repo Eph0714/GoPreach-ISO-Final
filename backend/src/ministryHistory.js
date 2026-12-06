@@ -14,7 +14,7 @@ const TZ = 'Asia/Manila';
 const FIELDS = {
   name: 'Name', gender: 'Gender', address: 'Place of Origin', province: 'Province', cityMunicipality: 'Municipality / City', barangay: 'Barangay',
   spouse: 'Spouse', children: 'Children', ageYears: 'Age', language: 'Language', literaturePlace: 'Literature Place', religion: 'Religion',
-  contact: 'Contact', notes: 'Notes', remarks: 'Remarks',
+  contact: 'Contact', notes: 'Notes', remarks: 'Remarks', visitedByNames: 'Visited By',
 };
 const STAGES = { SEARCHING: 'Searching', RETURN_VISIT: 'Return Visit', BIBLE_STUDY: 'Bible Study', UNASSIGNED_HH: 'Unassigned House Holder' };
 const stageLabel = (s) => STAGES[s] ?? 'Searching';
@@ -39,13 +39,14 @@ function visitDetails(v) {
   if (v.topicDiscussed) rows.push({ label: 'Topic discussed', value: v.topicDiscussed });
   if (Number.isFinite(v.timeConsumedMinutes) && v.timeConsumedMinutes > 0) rows.push({ label: 'Time spent', value: `${Math.floor(v.timeConsumedMinutes / 60)}h ${v.timeConsumedMinutes % 60}m` });
   if (v.followUpDate) rows.push({ label: 'Follow-up', value: day(v.followUpDate) });
+  if (v.visitedByNames) rows.push({ label: 'Visited By', value: v.visitedByNames });
   if (Number.isFinite(v.visitLat) && Number.isFinite(v.visitLng)) rows.push({ label: 'Location', value: `${v.visitLat.toFixed(5)}, ${v.visitLng.toFixed(5)}` });
   return rows;
 }
 
 const VISIT_FIELDS = {
   visitDate: ['Visit date', when], visitTime: null, outcome: ['Outcome', human], topicDiscussed: ['Topic discussed', show],
-  timeConsumedMinutes: ['Time spent (minutes)', show], followUpDate: ['Follow-up', day],
+  timeConsumedMinutes: ['Time spent (minutes)', show], followUpDate: ['Follow-up', day], visitedByNames: ['Visited By', show],
 };
 
 /** The events one saved document stands for: [{ type, category, summary, details }] (empty when nothing worth recording changed). */

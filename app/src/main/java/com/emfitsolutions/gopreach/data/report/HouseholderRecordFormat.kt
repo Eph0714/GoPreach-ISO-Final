@@ -161,7 +161,8 @@ fun hhrLastVisitTime(e: HouseholderReportEntry): Long? =
 /** One row's cells: NO. | NAME | STATUS | GENDER | LAST VISIT | ELAPSE DAYS | VISITED BY | REMARKS. */
 fun hhrCells(number: Int, e: HouseholderReportEntry, names: Map<String, String>, now: Long, zone: TimeZone = TimeZone.getDefault()): List<String> {
     val last = hhrLastVisitTime(e)
-    val by = if (last == null) HHR_NONE else oneLine(e.lastVisit?.let { names[it.publisherPersonId] }).ifEmpty { HHR_NONE }
+    // The latest visit's "Visited By" (the names typed for it, else the publisher recorded with it).
+    val by = if (last == null) HHR_NONE else oneLine(e.lastVisit?.let { com.emfitsolutions.gopreach.domain.VisitedBy.of(it, names) }).ifEmpty { HHR_NONE }
     val remarks = oneLine(e.lastVisit?.topicDiscussed).ifEmpty { oneLine(e.person.remarks) }
     return listOf(
         "$number",

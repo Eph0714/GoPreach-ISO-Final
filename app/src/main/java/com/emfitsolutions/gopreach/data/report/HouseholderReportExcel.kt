@@ -62,7 +62,7 @@ object HouseholderReportExcel {
     private val householderColumns = listOf(
         "No.", "Householder Name", "Assigned Publisher", "Status", "Gender", "Age", "Contact", "Province", "Municipality / City", "Barangay",
         "Location", "Latitude", "Longitude", "GPS Accuracy (m)", "Date Created", "Last Visit Date", "Total Visits", "Spouse", "Children",
-        "Religion", "Language", "Place of Origin", "Literature Place", "Remarks", "Notes",
+        "Religion", "Language", "Place of Origin", "Literature Place", "Remarks", "Notes", "Visited By",
     )
 
     private val visitColumns = listOf(
@@ -161,6 +161,7 @@ object HouseholderReportExcel {
                 text(14, if (p.createdAt > 0) formatReportDate(p.createdAt) else ""), text(15, e.lastVisitDate?.let(::formatReportDate).orEmpty()),
                 num(16, e.visitCount), text(17, p.spouse.orEmpty()), text(18, p.children.orEmpty()), text(19, p.religion.orEmpty()), text(20, p.language.orEmpty()),
                 text(21, p.address.ifBlank { p.placeOrigin.orEmpty() }), text(22, p.literaturePlace.orEmpty()), text(23, p.remarks.orEmpty()), text(24, p.notes.orEmpty()),
+                text(25, com.emfitsolutions.gopreach.domain.VisitedBy.clean(p.visitedByNames)),
             )
         }
     }
@@ -172,7 +173,7 @@ object HouseholderReportExcel {
                 row(
                     num(0, i + 1), text(1, reportName(e.person)), text(2, e.assignedPublisher), num(3, e.visits.size - vi),
                     text(4, formatReportDate(v.visitDate)), text(5, formatReportTime(v.visitDate)), text(6, visitOutcomeLabel(v)),
-                    text(7, v.topicDiscussed.orEmpty()), text(8, d.names[v.publisherPersonId] ?: NOT_RECORDED),
+                    text(7, v.topicDiscussed.orEmpty()), text(8, com.emfitsolutions.gopreach.domain.VisitedBy.of(v, d.names) ?: NOT_RECORDED),
                     text(9, v.followUpDate?.let(::formatReportDateTime).orEmpty()),
                     text(10, if (v.hasVisitLocation) plainCoordinate(v.visitLat!!) else ""), text(11, if (v.hasVisitLocation) plainCoordinate(v.visitLng!!) else ""),
                     text(12, if (v.timeConsumedMinutes > 0) timeConsumed(v) else ""),

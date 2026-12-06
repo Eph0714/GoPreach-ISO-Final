@@ -416,7 +416,7 @@ private fun oneLine(s: String?): String = s.orEmpty().trim().replace(Regex("\\s+
 /** Who made the latest visit; "None" when the record was never visited. */
 fun recordLastVisitedBy(e: HouseholderReportEntry, names: Map<String, String>): String {
     val v = e.lastVisit ?: return if (e.lastVisitDate == null) RECORD_NONE else NOT_RECORDED
-    return oneLine(names[v.publisherPersonId]).ifEmpty { NOT_RECORDED }
+    return oneLine(com.emfitsolutions.gopreach.domain.VisitedBy.of(v, names)).ifEmpty { NOT_RECORDED }
 }
 
 /** "Jul 18, 2026", or "Never". */
@@ -487,6 +487,7 @@ fun householderReportFields(e: HouseholderReportEntry): List<ReportField> {
     optional("Literature Place", p.literaturePlace, wide = true)
     optional("Remarks", p.remarks, wide = true)
     optional("Notes", p.notes, wide = true)
+    optional("Visited By", com.emfitsolutions.gopreach.domain.VisitedBy.stored(p.visitedByNames), wide = true)
     return out
 }
 
@@ -505,10 +506,11 @@ fun visitCoordinates(v: Visit): String =
 /**
  * Every field a Visit History entry has, in the order the Visit Details dialog shows them. The visit number, date and
  * time are its heading; the householder and the Assigned Publisher are printed above the visits, never repeated here.
- * "Visited By" is the person who made this visit, which can differ from the Assigned Publisher.
+ * "Visited By" is who made this visit (the names typed for it, else the publisher recorded with it), which can differ
+ * from the Assigned Publisher.
  */
 fun visitReportFields(v: Visit, names: Map<String, String>): List<ReportField> {
-    val visitor = names[v.publisherPersonId] ?: NOT_RECORDED
+    val visitor = com.emfitsolutions.gopreach.domain.VisitedBy.of(v, names) ?: NOT_RECORDED
     val out = mutableListOf(
         ReportField("Visit Status", visitOutcomeLabel(v)),
         ReportField("Remarks / Topic Discussed", v.topicDiscussed.orDash()),

@@ -682,6 +682,9 @@ private fun PipelineListScreen(
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(person.name, style = MaterialTheme.typography.titleMedium, fontWeight = person.pipelineStage.stageWeight(), color = person.pipelineStage.stageColor(), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     Text(person.address, style = MaterialTheme.typography.bodySmall)
+                                    com.emfitsolutions.gopreach.domain.VisitedBy.stored(person.visitedByNames)?.let {
+                                        Text("Visited By: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     if (showPublisher || person.publisherPersonId != publisherPersonId) {
                                         val ownerName = publisherNames[person.publisherPersonId]
                                         Text(
@@ -876,6 +879,16 @@ internal fun PipelinePersonDialog(
     }
     var coordinates by remember { mutableStateOf(originalCoordinates ?: initialCoordinates.takeIf { existingPerson == null }) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // "Visited By": a new record starts with the signed-in publisher's full name (filled in once it is known, never over
+    // typed text); an edit shows what was saved (an older record without it stays blank, nothing is filled in).
+    var visitedBy by remember { mutableStateOf(existingPerson?.visitedByNames.orEmpty()) }
+    var visitedByStart by remember { mutableStateOf(existingPerson?.visitedByNames.orEmpty()) }
+    var visitedByTyped by remember { mutableStateOf(existingPerson != null) }
+    val signedInName by remember(currentPersonId) { viewModel.personName(currentPersonId) }.collectAsStateWithLifecycle(initialValue = null)
+    LaunchedEffect(signedInName) {
+        val n = signedInName?.trim().orEmpty()
+        if (!visitedByTyped && n.isNotEmpty()) { visitedBy = n; visitedByStart = n }
+    }
 
     // Possible duplicate person (a NEW record only): the server compares the combined name with the geographic evidence across Searching, Return Visit and
     // Bible Study. Checked once when the entry has settled (never again for unchanged data), and once more just before saving. Never blocks: the person decides.
@@ -1018,6 +1031,7 @@ internal fun PipelinePersonDialog(
                 gpsCapturedAt = if (coordinatesChanged) coordinates?.let { now } else existingPerson?.gpsCapturedAt,
                 gpsCapturedBy = if (coordinatesChanged) coordinates?.let { currentPersonId } else existingPerson?.gpsCapturedBy,
                 gpsUpdatedAt = if (coordinatesChanged) coordinates?.let { now } else existingPerson?.gpsUpdatedAt,
+                visitedByNames = com.emfitsolutions.gopreach.domain.VisitedBy.toSave(visitedBy, existingPerson?.visitedByNames),
             ),
         )
         onDismiss()
@@ -1038,7 +1052,7 @@ internal fun PipelinePersonDialog(
             language != existingPerson?.language.orEmpty() || literaturePlace != existingPerson?.literaturePlace.orEmpty() ||
             remarks != existingPerson?.remarks.orEmpty() || notes != existingPerson?.notes.orEmpty() || contact != existingPerson?.contact.orEmpty() ||
             gender != existingPerson?.gender || image != existingPerson?.primarySupportingImage ||
-            coordinates != originalCoordinates || assignedPublisherId != publisherPersonId,
+            coordinates != originalCoordinates || assignedPublisherId != publisherPersonId || visitedBy != visitedByStart,
     ) {
                 // "Move the capture coordinates in the upper part of the
                 // enrollment" — captured (or manually entered) first, so the
@@ -1122,6 +1136,9 @@ internal fun PipelinePersonDialog(
                 OutlinedTextField(value = remarks, onValueChange = { remarks = it }, label = { Text("Remarks (optional)") }, visualTransformation = VisualTransformation.None, modifier = Modifier.fillMaxWidth())
                 NotesDropdown(notes) { notes = it }
                 OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Contact (optional)") }, singleLine = true, visualTransformation = VisualTransformation.None, modifier = Modifier.fillMaxWidth())
+
+                EditSectionHeader("Visited By")
+                VisitedByField(visitedBy) { visitedBy = it; visitedByTyped = true }
 
                 // Hidden entirely while the Super Admin's "Allow Capture Image" is off; an image already saved on the record stays untouched.
                 val allowCaptureImage by org.koin.compose.koinInject<com.emfitsolutions.gopreach.data.repository.AppSettingsRepository>().observe()
@@ -1566,6 +1583,7 @@ internal fun PipelinePersonDetailScreen(
                 Text("Assigned Publisher: ${assignedPublisherName ?: "—"}", style = MaterialTheme.typography.bodyMedium)
                 val assignedRemarks by remember(livePerson.publisherPersonId) { viewModel.personRemarks(livePerson.publisherPersonId) }.collectAsStateWithLifecycle(initialValue = null)
                 assignedRemarks?.let { Text("Publisher Remarks: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text("Visited By: ${com.emfitsolutions.gopreach.domain.VisitedBy.stored(livePerson.visitedByNames) ?: "—"}", style = MaterialTheme.typography.bodyMedium)
                 Text("Gender: ${livePerson.gender?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "—"}", style = MaterialTheme.typography.bodyMedium)
                 Text("Spouse: ${livePerson.spouse ?: "—"}", style = MaterialTheme.typography.bodyMedium)
                 // "Although the filter is simplified... the record must
@@ -1659,7 +1677,7 @@ internal fun PipelinePersonDetailScreen(
                                 Text(visit.outcome.name.replace('_', ' '), style = MaterialTheme.typography.bodySmall)
                                 if (visit.topicDiscussed != null) Text("Remarks/Topic: ${visit.topicDiscussed}", style = MaterialTheme.typography.bodySmall)
                                 val visitorName by remember(visit.publisherPersonId) { viewModel.personName(visit.publisherPersonId) }.collectAsStateWithLifecycle(initialValue = null)
-                                Text("${stage.visitorLabel()}: ${visitorName ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                                Text("${stage.visitorLabel()}: ${com.emfitsolutions.gopreach.domain.VisitedBy.stored(visit.visitedByNames) ?: visitorName ?: "—"}", style = MaterialTheme.typography.bodySmall)
                                 val recordedByName by remember(visit.createdByPersonId) { viewModel.personName(visit.createdByPersonId) }.collectAsStateWithLifecycle(initialValue = null)
                                 Text("Recorded by: ${recordedByName ?: "—"}", style = MaterialTheme.typography.bodySmall)
                                 if (visit.hasVisitLocation) {
@@ -1716,9 +1734,11 @@ internal fun PipelinePersonDetailScreen(
         )
     }
 
+    val signedInName by remember(currentPersonId) { viewModel.personName(currentPersonId) }.collectAsStateWithLifecycle(initialValue = null)
     if (showAddVisit) {
         AddVisitDialog(
             existingVisit = null,
+            defaultVisitedBy = signedInName,
             interestedPersonId = person.id,
             // "The new Return Visit history must automatically record:
             // Visited By: Publisher B" — the Publisher actually logging this
@@ -2244,6 +2264,8 @@ private fun AddVisitDialog(
     stage: PipelineStage,
     onSave: (Visit) -> Unit,
     onDismiss: () -> Unit,
+    /** The signed-in publisher's full name: what "Visited By" of a NEW visit starts with. */
+    defaultVisitedBy: String? = null,
 ) {
     // "Visit Date"/"Visit Time" — two separate editable fields over one
     // underlying timestamp (spec §40/§47), defaulting to the device's
@@ -2255,6 +2277,14 @@ private fun AddVisitDialog(
     var outcome by remember { mutableStateOf(existingVisit?.outcome ?: VisitOutcome.NOT_AT_HOME) }
     var followUpDate by remember { mutableStateOf(existingVisit?.followUpDate) }
     val initialVisitDateTime = remember { existingVisit?.visitDate ?: visitDateTime }
+    // "Visited By" of this visit only. An older visit saved without it opens blank (its recorded visitor still shows in the details).
+    var visitedBy by remember { mutableStateOf(existingVisit?.visitedByNames.orEmpty()) }
+    var visitedByStart by remember { mutableStateOf(existingVisit?.visitedByNames.orEmpty()) }
+    var visitedByTyped by remember { mutableStateOf(existingVisit != null) }
+    LaunchedEffect(defaultVisitedBy) {
+        val n = defaultVisitedBy?.trim().orEmpty()
+        if (!visitedByTyped && n.isNotEmpty()) { visitedBy = n; visitedByStart = n }
+    }
 
     fun submit() {
         val base = existingVisit ?: Visit(
@@ -2274,6 +2304,7 @@ private fun AddVisitDialog(
                 // (if any) is preserved rather than silently zeroed out.
                 timeConsumedMinutes = existingVisit?.timeConsumedMinutes ?: 0,
                 followUpDate = followUpDate,
+                visitedByNames = com.emfitsolutions.gopreach.domain.VisitedBy.toSave(visitedBy, existingVisit?.visitedByNames),
             )
         )
         onDismiss()
@@ -2286,15 +2317,33 @@ private fun AddVisitDialog(
         confirmLabel = if (existingVisit == null) "Save" else "Save Changes",
         maxContentHeight = 480.dp,
         hasUnsavedChanges = visitDateTime != initialVisitDateTime || topic != existingVisit?.topicDiscussed.orEmpty() ||
-            outcome != (existingVisit?.outcome ?: VisitOutcome.NOT_AT_HOME) || followUpDate != existingVisit?.followUpDate,
+            outcome != (existingVisit?.outcome ?: VisitOutcome.NOT_AT_HOME) || followUpDate != existingVisit?.followUpDate ||
+            visitedBy != visitedByStart,
     ) {
                 DateOnlyField(label = "Visit Date", valueMillis = visitDateTime, onValueChange = { visitDateTime = it })
                 TimeOnlyField(label = "Visit Time", valueMillis = visitDateTime, onValueChange = { visitDateTime = it })
                 OutlinedTextField(value = topic, onValueChange = { topic = it.uppercase() }, label = { Text("Remarks / Topic Discussed (optional)") }, visualTransformation = VisualTransformation.None, modifier = Modifier.fillMaxWidth())
                 VisitOutcomeDropdown(selected = outcome, onSelected = { outcome = it })
+                VisitedByField(visitedBy) { visitedBy = it; visitedByTyped = true }
                 DateTimeField(label = "Follow-up Date (optional)", valueMillis = followUpDate, onValueChange = { followUpDate = it })
                 if (followUpDate != null) TextButton(onClick = { followUpDate = null }) { Text("Clear Follow-up Date") }
     }
+}
+
+/**
+ * "Visited By": one or more names (publishers who visited together), separated by commas. Who is named here never
+ * changes who the record is assigned to.
+ */
+@Composable
+private fun VisitedByField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text("Visited By") },
+        supportingText = { Text("One or more names, separated by commas.") },
+        visualTransformation = VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -2332,7 +2381,7 @@ private fun VisitDetailDialog(
                 ReadOnlyField("Visit Time", visitTimeFormat.format(Date(visit.visitDate)))
                 ReadOnlyField("Status", visit.outcome.name.replace('_', ' '))
                 ReadOnlyField("Remarks / Topic Discussed", visit.topicDiscussed ?: "—")
-                ReadOnlyField(stage.visitorLabel(), visitorName ?: "—")
+                ReadOnlyField(stage.visitorLabel(), com.emfitsolutions.gopreach.domain.VisitedBy.stored(visit.visitedByNames) ?: visitorName ?: "—")
                 ReadOnlyField("Follow-up Date", visit.followUpDate?.let { dateFormat.format(Date(it)) } ?: "—")
                 // "House Holder Visit History" spec §7 — this visit's own
                 // coordinates, clickable (same geo: intent every other

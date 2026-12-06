@@ -95,6 +95,11 @@ class HouseholderRecordFormatTest {
         assertEquals("—", hhrCells(1, entry("x"), names, now, zone)[7])
         // A visit without its time of day: the date only.
         assertEquals("12/02/2026", hhrCells(1, entry("x", visit = Visit(visitDate = at(2026, 12, 2))), names, now, zone)[4])
+        // "Visited By" typed for the visit wins over the publisher recorded with it (two publishers visited together).
+        val together = Visit(visitDate = at(2026, 12, 4), publisherPersonId = "pub9", visitedByNames = "Ana  Reyes ,Ben Cruz")
+        assertEquals("Ana Reyes, Ben Cruz", hhrCells(1, entry("x", visit = together), names, now, zone)[6])
+        // An older visit without typed names: the recorded publisher, never an invented name.
+        assertEquals("---", hhrCells(1, entry("x", visit = Visit(visitDate = at(2026, 12, 4), publisherPersonId = "gone")), names, now, zone)[6])
     }
 
     @Test

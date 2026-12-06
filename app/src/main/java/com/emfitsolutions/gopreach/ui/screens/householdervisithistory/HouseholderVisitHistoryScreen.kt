@@ -424,6 +424,7 @@ private fun buildHouseholderVisitHistoryPrintHtml(rows: List<HouseholderRow>, pe
             append("<p class=\"field\" style=\"$statusStyle\"><b>House holder:</b> ").append(esc(person.name)).append("</p>")
             append("<p class=\"field\" style=\"$statusStyle\"><b>Status:</b> ").append(esc(person.pipelineStage.statusLabel())).append("</p>")
             append("<p class=\"field\"><b>Assigned to:</b> ").append(esc(row.publisherName ?: "Unassigned")).append("</p>")
+            com.emfitsolutions.gopreach.domain.VisitedBy.stored(person.visitedByNames)?.let { append("<p class=\"field\"><b>Visited By:</b> ").append(esc(it)).append("</p>") }
             append("<p class=\"field\"><b>Coordinates:</b> ")
                 .append(esc(if (person.hasGpsLocation) formatGpsDecimal(person.gpsLat!!, person.gpsLng!!) else "Not available"))
                 .append("</p>")
@@ -438,7 +439,7 @@ private fun buildHouseholderVisitHistoryPrintHtml(rows: List<HouseholderRow>, pe
                     append("<div class=\"visit\">")
                     append("<p class=\"visitTitle\">Visit History ").append(index + 1).append("</p>")
                     append("<p><b>Date:</b> ").append(esc(dateFormat.format(Date(visit.visitDate)))).append("</p>")
-                    append("<p><b>Publisher:</b> ").append(esc(personNames[visit.publisherPersonId] ?: "—")).append("</p>")
+                    append("<p><b>Visited By:</b> ").append(esc(com.emfitsolutions.gopreach.domain.VisitedBy.of(visit, personNames) ?: "—")).append("</p>")
                     append("<p><b>Status:</b> ").append(esc(visit.statusLabel())).append("</p>")
                     append("<p><b>Remarks:</b> ").append(esc(visit.topicDiscussed?.takeIf { it.isNotBlank() } ?: "—")).append("</p>")
                     append("<p><b>Recorded by:</b> ").append(esc(personNames[visit.createdByPersonId] ?: "—")).append("</p>")

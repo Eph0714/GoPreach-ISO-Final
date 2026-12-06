@@ -172,6 +172,11 @@ data class InterestedPerson(
      * comment on the ownership rule) when both this and [publisherPersonId]
      * are blank/null — never while an assignment is already outstanding. */
     val pendingHouseholderAssignmentId: String? = null,
+    /** "Visited By" of the record form: who met this householder, one or more names as typed ("JUAN DELA CRUZ, MARIA
+     * SANTOS"), by default the signed-in publisher's full name. Independent of [publisherPersonId]: changing it never
+     * changes who owns the record. Null on records saved before this field existed (never filled in afterwards). Shared
+     * with the Ministry Coordinates Tracker under the same name. */
+    val visitedByNames: String? = null,
 ) {
     val primarySupportingImage: SupportingImage? get() = supportingImages.firstOrNull()
     val hasGpsLocation: Boolean get() = gpsLat != null && gpsLng != null
@@ -228,6 +233,11 @@ data class Visit(
      * doc comment on preserving them). */
     val visitLat: Double? = null,
     val visitLng: Double? = null,
+    /** "Visited By" of this visit: one or more names as typed (publishers who visited together), by default the full
+     * name of whoever logged it. Kept with this visit only. Null on visits logged before this field existed: they
+     * show the visitor of [publisherPersonId] instead, and nothing is filled in for them. The Ministry Coordinates
+     * Tracker reads and writes the same field. */
+    val visitedByNames: String? = null,
 ) {
     val hasVisitLocation: Boolean get() = visitLat != null && visitLng != null
 }
