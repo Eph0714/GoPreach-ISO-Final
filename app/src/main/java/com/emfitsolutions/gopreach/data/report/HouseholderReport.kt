@@ -126,6 +126,8 @@ data class HouseholderReportEntry(
     val visits: List<Visit>,
     val visitCount: Int,
     val lastVisitDate: Long?,
+    /** The latest visit, kept in a "Householder Records Only" report too: the House Holder Record table's Last Visited By and Remarks. */
+    val lastVisit: Visit? = null,
 ) {
     val publisherId: String get() = person.publisherPersonId
 }
@@ -140,6 +142,7 @@ fun householderEntries(people: Iterable<InterestedPerson>, visitsByPerson: Map<S
             visits = visits,
             visitCount = visits.size,
             lastVisitDate = visits.firstOrNull()?.visitDate,
+            lastVisit = visits.firstOrNull(),
         )
     }
 
@@ -374,6 +377,54 @@ fun buildHouseholderReport(
         filterText = if (scope == HouseholderExportScope.FILTERED) filterText else null,
         generatedById = generatedById,
     )
+}
+
+// ------------------------------------------------------------------ House Holder Record table
+
+/*
+ * The "Householder Records Only" PDF is one compact table, the same in GoPreach and the Ministry Coordinates Tracker:
+ * Record Name | Assigned Publisher | Last Visited By | Last Visit | Remarks | Coordinates, one line per record.
+ */
+const val RECORD_TABLE_TITLE = "HOUSE HOLDER RECORD"
+const val RECORD_TABLE_CONTENT = "House Holder Information Only"
+val recordTableColumns = listOf("Record Name", "Assigned Publisher", "Last Visited By", "Last Visit", "Remarks", "Coordinates")
+const val RECORD_NONE = "None"
+const val RECORD_NEVER = "Never"
+
+internal fun recordDateFormat() = SimpleDateFormat("MMM d, yyyy", Locale.ENGLISH)
+
+private fun oneLine(s: String?): String = s.orEmpty().trim().replace(Regex("\\s+"), " ")
+
+/** Who made the latest visit; "None" when the record was never visited. */
+fun recordLastVisitedBy(e: HouseholderReportEntry, names: Map<String, String>): String {
+    val v = e.lastVisit ?: return if (e.lastVisitDate == null) RECORD_NONE else NOT_RECORDED
+    return oneLine(names[v.publisherPersonId]).ifEmpty { NOT_RECORDED }
+}
+
+/** "Jul 18, 2026", or "Never". */
+fun recordLastVisit(e: HouseholderReportEntry): String = e.lastVisitDate?.let { recordDateFormat().format(Date(it)) } ?: RECORD_NEVER
+
+/** The latest visit's remarks, else the record's own remarks, on one line; "None" when neither has any. */
+fun recordRemarks(e: HouseholderReportEntry): String =
+    oneLine(e.lastVisit?.topicDiscussed).ifEmpty { oneLine(e.person.remarks) }.ifEmpty { RECORD_NONE }
+
+/** "16.51691, 121.18729" (five decimals, about one metre), or "None". */
+fun recordCoordinates(p: InterestedPerson): String =
+    if (hasReportCoordinates(p)) String.format(Locale.US, "%.5f, %.5f", p.gpsLat, p.gpsLng) else RECORD_NONE
+
+/** The Report Owner line: the FS Group of a report with several of its publishers, else the one publisher. */
+fun recordOwner(d: HouseholderReportData): String =
+    if (d.groupReport && d.publishers.size > 1) d.groupName?.takeIf { it.isNotBlank() } ?: "FS Group"
+    else if (d.publishers.isEmpty()) d.generatedBy.ifBlank { NOT_RECORDED } else d.assignedPublisherText
+
+/** The Status Filter line: "All", one status, or the statuses present. */
+fun recordStatusFilter(d: HouseholderReportData): String {
+    val present = d.statuses
+    return when {
+        d.scope == HouseholderExportScope.ALL || present.size == reportStages.size -> "All"
+        present.isEmpty() -> "None"
+        else -> present.joinToString(", ") { it.reportLabel() }
+    }
 }
 
 // ------------------------------------------------------------------ householder fields

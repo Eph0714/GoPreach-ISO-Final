@@ -10,6 +10,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import com.emfitsolutions.gopreach.data.model.PipelineStage
@@ -387,6 +388,7 @@ object HouseholderReportPdf {
      * through the whole report, and each appears exactly once.
      */
     fun write(d: HouseholderReportData, out: OutputStream) {
+        if (!d.withVisits) return writeRecordTable(d, out)
         val pager = Pager()
         pager.together(header(d))
         pager.together(summary(d))
@@ -441,10 +443,6 @@ object HouseholderReportPdf {
 
     /** One householder: [lead] (its headings and details), then its visit records when the report includes them. */
     private fun writeHouseholder(pager: Pager, d: HouseholderReportData, e: HouseholderReportEntry, lead: List<Block>) {
-        if (!d.withVisits) {
-            pager.together(lead + gap(6f))
-            return
-        }
         val historyLabel = textBlock(
             "VISIT RECORDS (${e.visits.size})", paint(8.5f, bold = true, color = MUTED, letterSpacingPt = 0.8f),
             padTop = 2f, padBottom = 3f, indent = 2f,
@@ -468,5 +466,213 @@ object HouseholderReportPdf {
             }
         }
         pager.add(gap(8f))
+    }
+
+    // ================================================================== House Holder Record (records only)
+    //
+    // The "Householder Records Only" report: a short header and one compact table, the same layout the Ministry
+    // Coordinates Tracker prints. A dark red band per status (or per publisher in an FS Group report) with its count, a
+    // grey column header, then one line per record with alternate shading; long values end in "…". The band and the
+    // column header are drawn again at the top of every page the table continues on. US Letter, half-inch margins.
+
+    private const val LETTER_W = 612
+    private const val LETTER_H = 792
+    private const val REC_M = 36f
+    private const val REC_W = LETTER_W - REC_M * 2
+    private val REC_COLS = floatArrayOf(112f, 84f, 84f, 60f, 112f, 88f)
+    private const val REC_PAD_H = 4f
+    private const val REC_PAD_V = 3f
+    private const val REC_SIZE = 8f
+
+    private const val REC_BAND = 0xFF9B1C1F.toInt()
+    private const val REC_HEAD = 0xFFE8ECF1.toInt()
+    private const val REC_HEAD_INK = 0xFF374151.toInt()
+    private const val REC_ZEBRA = 0xFFF5F7FA.toInt()
+    private const val REC_RULE = 0xFFDDE2E8.toInt()
+    private const val REC_INK = 0xFF1F2328.toInt()
+    private const val REC_GREY = 0xFF6B7280.toInt()
+    private const val REC_FAINT = 0xFF9CA3AF.toInt()
+    private const val REC_SUB = 0xFFF1E4E4.toInt()
+
+    private val recRule = Paint().apply { color = REC_RULE; strokeWidth = 0.4f }
+
+    /** One table line: [cells] (text and paint) in the six columns, on an optional [fill]. */
+    private fun recRow(cells: List<Pair<String, TextPaint>>, fill: Int? = null, padV: Float = REC_PAD_V): Block {
+        val lineH = cells.maxOf { it.second.descent() - it.second.ascent() }
+        val h = lineH + padV * 2
+        val fitted = cells.mapIndexed { i, (text, p) ->
+            TextUtils.ellipsize(text, p, REC_COLS[i] - REC_PAD_H * 2, TextUtils.TruncateAt.END).toString()
+        }
+        return Block(h) { c, y ->
+            fill?.let { fillPaint.color = it; c.drawRect(REC_M, y, REC_M + REC_W, y + h, fillPaint) }
+            var x = REC_M
+            cells.forEachIndexed { i, (_, p) ->
+                c.drawText(fitted[i], x + REC_PAD_H, y + padV + (lineH - (p.descent() - p.ascent())) / 2 - p.ascent(), p)
+                x += REC_COLS[i]
+            }
+            c.drawLine(REC_M, y + h, REC_M + REC_W, y + h, recRule)
+        }
+    }
+
+    private fun recHeaderRow(): Block =
+        recRow(recordTableColumns.map { it to paint(REC_SIZE, bold = true, color = REC_HEAD_INK) }, fill = REC_HEAD, padV = 3.5f)
+
+    private fun recLine(d: HouseholderReportData, e: HouseholderReportEntry, index: Int): Block {
+        val never = e.lastVisitDate == null
+        val remarks = recordRemarks(e)
+        val coords = recordCoordinates(e.person)
+        return recRow(
+            listOf(
+                reportName(e.person) to paint(REC_SIZE, bold = true, color = REC_INK),
+                e.assignedPublisher to paint(REC_SIZE, color = REC_INK),
+                recordLastVisitedBy(e, d.names) to paint(REC_SIZE, color = if (never) REC_FAINT else REC_INK),
+                recordLastVisit(e) to paint(REC_SIZE, color = if (never) REC_FAINT else REC_INK),
+                remarks to paint(REC_SIZE, color = if (remarks == RECORD_NONE) REC_FAINT else REC_INK),
+                coords to paint(7.5f, color = if (coords == RECORD_NONE) REC_FAINT else REC_GREY),
+            ),
+            fill = if (index % 2 == 1) REC_ZEBRA else null,
+        )
+    }
+
+    /** The dark red band: "Return Visit (12)", or "01. JUAN DELA CRUZ (12)" with MY RECORDS on the right. */
+    private fun recBand(title: String, mine: Boolean): Block {
+        val p = paint(9.5f, bold = true, color = Color.WHITE)
+        val tagP = paint(7.5f, bold = true, color = Color.WHITE, letterSpacingPt = 0.8f)
+        val tag = if (mine) "MY RECORDS" else null
+        val tagW = tag?.let { tagP.measureText(it) + 8f } ?: 0f
+        val text = TextUtils.ellipsize(title, p, REC_W - 12f - tagW, TextUtils.TruncateAt.END).toString()
+        val h = p.descent() - p.ascent() + 7f
+        return Block(h) { c, y ->
+            fillPaint.color = REC_BAND
+            c.drawRect(REC_M, y, REC_M + REC_W, y + h, fillPaint)
+            c.drawText(text, REC_M + 6f, y + 3.5f - p.ascent(), p)
+            tag?.let { c.drawText(it, REC_M + REC_W - 6f - tagP.measureText(it), y + (h - (tagP.descent() - tagP.ascent())) / 2 - tagP.ascent(), tagP) }
+        }
+    }
+
+    /** A light line naming the status of the records under it (inside a publisher's band). */
+    private fun recStatusRow(stage: PipelineStage, count: Int): Block {
+        val p = paint(REC_SIZE, bold = true, color = REC_BAND)
+        val h = p.descent() - p.ascent() + 5f
+        return Block(h) { c, y ->
+            fillPaint.color = REC_SUB
+            c.drawRect(REC_M, y, REC_M + REC_W, y + h, fillPaint)
+            c.drawText("${stage.reportLabel()} ($count)", REC_M + 6f, y + 2.5f - p.ascent(), p)
+        }
+    }
+
+    private fun recNote(text: String): Block {
+        val l = layout(text, paint(REC_SIZE, color = REC_GREY), REC_W - 12f)
+        return Block(l.height + 8f) { c, y -> c.drawLayout(l, REC_M + 6f, y + 4f) }
+    }
+
+    /** "HOUSE HOLDER RECORD" centred, then one "Label: value" line each; the first value is bold. */
+    private fun recHeader(d: HouseholderReportData): List<Block> {
+        val consolidated = d.groupReport && d.publishers.size > 1
+        val lines = buildList {
+            add("Report Owner" to recordOwner(d))
+            if (d.groupReport) {
+                d.congregationName?.takeIf { it.isNotBlank() }?.let { add("Congregation" to it) }
+                add("Prepared By" to d.generatedBy.ifBlank { NOT_RECORDED })
+            }
+            add("Report Scope" to d.scope.label)
+            d.filterText?.takeIf { it.isNotBlank() }?.let { add("Applied Filters" to it) }
+            add("Status Filter" to recordStatusFilter(d))
+            add("Report Content" to RECORD_TABLE_CONTENT)
+        }
+        val title = if (consolidated) "CONSOLIDATED FIELD SERVICE GROUP HOUSEHOLDER RECORDS" else RECORD_TABLE_TITLE
+        val titleL = layout(title, paint(14f, bold = true, color = REC_INK), REC_W, Layout.Alignment.ALIGN_CENTER)
+        val p = paint(9.5f, color = REC_INK)
+        val lineLs = lines.mapIndexed { i, (k, v) ->
+            val text = SpannableStringBuilder("$k: ").apply {
+                append(v, if (i == 0) StyleSpan(Typeface.BOLD) else ForegroundColorSpan(REC_INK), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            layout(text, p, REC_W)
+        }
+        return listOf(
+            Block(titleL.height + 8f) { c, y -> c.drawLayout(titleL, REC_M, y) },
+            Block(lineLs.sumOf { it.height + 1.5 }.toFloat() + 10f) { c, y ->
+                var at = y
+                lineLs.forEach { l -> c.drawLayout(l, REC_M, at); at += l.height + 1.5f }
+            },
+        )
+    }
+
+    private fun recFooter(c: Canvas, d: HouseholderReportData, page: Int, pages: Int) {
+        val l = layout(
+            "GoPreach  |  Generated ${formatReportDateTime(d.generatedAt)}  |  Page $page of $pages",
+            paint(7.5f, color = REC_GREY), REC_W, Layout.Alignment.ALIGN_CENTER,
+        )
+        c.drawLayout(l, REC_M, LETTER_H - REC_M - l.height + 4f)
+    }
+
+    /** A band of the table: its title, whether it is the officer's own, and its records (status sub-groups when given). */
+    private class RecBand(val title: String, val mine: Boolean, val groups: List<Pair<PipelineStage?, List<HouseholderReportEntry>>>)
+
+    private fun recBands(d: HouseholderReportData): List<RecBand> {
+        val byStatus = d.sort == HouseholderReportSort.STATUS
+        fun split(list: List<HouseholderReportEntry>): List<Pair<PipelineStage?, List<HouseholderReportEntry>>> =
+            if (!byStatus) listOf(null to list)
+            else reportStages.mapNotNull { s -> list.filter { it.person.pipelineStage == s }.takeIf { it.isNotEmpty() }?.let { s to it } }
+        return when {
+            d.arrangedByPublisher -> d.publishers.mapIndexed { i, s ->
+                RecBand("${number(i + 1, d.publishers.size)} ${s.name.uppercase(Locale.ROOT)} (${s.entries.size})", d.isMine(s), split(s.entries))
+            }
+            byStatus -> d.statuses.map { s ->
+                val list = d.entries.filter { it.person.pipelineStage == s }
+                RecBand("${s.reportLabel()} (${list.size})", false, listOf(null to list))
+            }
+            else -> listOf(RecBand("House Holder Records (${d.entries.size})", false, listOf(null to d.entries)))
+        }
+    }
+
+    /** The "Householder Records Only" PDF: the House Holder Record table. */
+    fun writeRecordTable(d: HouseholderReportData, out: OutputStream) {
+        val pages = mutableListOf<MutableList<(Canvas) -> Unit>>()
+        val top = REC_M
+        val bottom = LETTER_H - REC_M - FOOTER_H
+        var y = top
+        // The band and column header of the table being drawn, repeated at the top of a new page.
+        var heading: List<Block> = emptyList()
+        fun place(b: Block) { val at = y; pages.last().add { c -> b.draw(c, at) }; y += b.height }
+        fun newPage() { pages.add(mutableListOf()); y = top; heading.forEach { place(it) } }
+        fun add(b: Block, keepWith: Float = 0f) { if (y > top && y + b.height + keepWith > bottom) newPage(); place(b) }
+
+        newPage()
+        recHeader(d).forEach { add(it) }
+        if (d.isEmpty) add(recNote("No householders are included in this report."))
+        val rowH = recHeaderRow().height
+        recBands(d).forEach { band ->
+            val bandBlock = recBand(band.title, band.mine)
+            val head = recHeaderRow()
+            heading = emptyList()
+            // The band and column header stay with the first line.
+            add(bandBlock, keepWith = head.height + rowH * 2)
+            place(head)
+            heading = listOf(bandBlock, head)
+            val empty = band.groups.all { it.second.isEmpty() }
+            band.groups.forEach { (stage, list) ->
+                if (stage != null) add(recStatusRow(stage, list.size), keepWith = rowH)
+                list.forEachIndexed { i, e -> add(recLine(d, e, i)) }
+            }
+            if (empty) add(recNote("No householder records."))
+            heading = emptyList()
+            if (y + 10f <= bottom) y += 10f
+        }
+
+        val doc = PdfDocument()
+        try {
+            pages.forEachIndexed { i, actions ->
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(LETTER_W, LETTER_H, i + 1).create())
+                val c = page.canvas
+                c.drawColor(Color.WHITE)
+                actions.forEach { it(c) }
+                recFooter(c, d, i + 1, pages.size)
+                doc.finishPage(page)
+            }
+            doc.writeTo(out)
+        } finally {
+            doc.close()
+        }
     }
 }

@@ -194,6 +194,40 @@ class HouseholderReportTest {
     }
 
     @Test
+    fun houseHolderRecordTableShowsTheLatestVisitAndShortCoordinates() {
+        val d = report(authorized = own("pub1"))
+        val a = d.entries.first { it.person.id == "a" }
+        // Records only drops the visit list but keeps the latest visit: v2, made by Carl, not the assigned publisher.
+        assertEquals("v2", a.lastVisit?.id)
+        assertEquals("Carl Visitor", recordLastVisitedBy(a, d.names))
+        assertEquals(recordDateFormat().format(java.util.Date(now - 10 * day)), recordLastVisit(a))
+        assertEquals("16.52012, 121.18123", recordCoordinates(a.person))
+        assertEquals(RECORD_NONE, recordRemarks(a))
+
+        val b = d.entries.first { it.person.id == "b" }
+        assertEquals(RECORD_NONE, recordLastVisitedBy(b, d.names))
+        assertEquals(RECORD_NEVER, recordLastVisit(b))
+        assertEquals(RECORD_NONE, recordCoordinates(b.person))
+
+        val talked = a.copy(lastVisit = a.lastVisit!!.copy(topicDiscussed = "  Isaiah 33:24\n  LP: hope "))
+        assertEquals("Isaiah 33:24 LP: hope", recordRemarks(talked))
+        assertEquals("Own remark", recordRemarks(b.copy(person = b.person.copy(remarks = "Own\nremark"))))
+        assertEquals(NOT_RECORDED, recordLastVisitedBy(a, emptyMap()))
+    }
+
+    @Test
+    fun houseHolderRecordHeaderNamesTheOwnerAndStatusFilter() {
+        val own = report(authorized = own("pub1"))
+        assertEquals("Ephraim M. Fernandez", recordOwner(own))
+        assertEquals("All", recordStatusFilter(own))
+        val group = report(group = true)
+        assertEquals("FS Group 1", recordOwner(group))
+        val rv = report(scope = HouseholderExportScope.FILTERED, filter = HouseholderRecordFilter(stage = PipelineStage.RETURN_VISIT))
+        assertEquals("Return Visit", recordStatusFilter(rv))
+        assertEquals(listOf("Record Name", "Assigned Publisher", "Last Visited By", "Last Visit", "Remarks", "Coordinates"), recordTableColumns)
+    }
+
+    @Test
     fun fileNamesFollowTheNamingRules() {
         val pdf = HouseholderReportFormat.PDF
         // A publisher's own records.
