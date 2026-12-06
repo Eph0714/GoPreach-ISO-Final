@@ -470,19 +470,23 @@ object HouseholderReportPdf {
 
     // ================================================================== House Holder Records (records only)
     //
-    // The reference template "HOUSE HOLDER RECOR1.docx": US Letter, portrait, half-inch margins, a narrow sans-serif
-    // (Android's sans-serif-condensed, the Ministry Coordinates Tracker bundles the same Roboto Condensed) at 10 pt in
-    // black; the centred bold title, the Date / Assigned Publisher / Field Service Group / Province / Municipality /
-    // Barangay lines, a plain grid (NO. | NAME | STATUS | GENDER | LAST VISIT | ELAPSE DAYS | VISITED BY | REMARKS) and
-    // the House holder Summary. The rules are in HouseholderRecordFormat.kt.
+    // The reference template "HOUSE HOLDER RECOR1.docx", turned to landscape: US Letter, half-inch margins, a narrow
+    // sans-serif (Android's sans-serif-condensed, the Ministry Coordinates Tracker bundles the same Roboto Condensed) at
+    // 10 pt in black; the centred bold title, the Date / Assigned Publisher / Field Service Group / Province /
+    // Municipality / Barangay lines, a plain grid (NO. | NAME | STATUS | GENDER | LAST VISIT | ELAPSE DAYS | VISITED BY |
+    // COORDINATES | REMARKS) and the House holder Summary. The rules are in HouseholderRecordFormat.kt.
     //
     // A publisher's line, the column header and the first record stay together; when a table continues on a new page
-    // the column header is drawn again at the top. Rows never split; long values wrap inside their cell.
+    // the column header is drawn again at the top. Rows never split; long values wrap inside their cell. A record's
+    // coordinates are a Google Maps link (added by PdfLinks, as PdfDocument cannot make links).
 
-    private const val LETTER_W = 612
-    private const val LETTER_H = 792
+    private const val LETTER_W = HHR_PAGE_W
+    private const val LETTER_H = HHR_PAGE_H
     private const val HHR_M = 36f
     private const val HHR_W = LETTER_W - HHR_M * 2
+
+    /** The colour of a Google Maps link (dark enough to print as near-black). */
+    private const val HHR_LINK = 0xFF0B57D0.toInt()
     private const val HHR_PAD_H = 5.4f
     private const val HHR_PAD_V = 0.8f
     private const val HHR_LINE_H = 11.5f
@@ -510,17 +514,22 @@ object HouseholderReportPdf {
         return Block(maxOf(HHR_LINE_H, l.height.toFloat())) { c, y -> c.drawLayout(l, HHR_M, y) }
     }
 
-    /** One grid row: each cell wraps inside its column; the row is as tall as its tallest cell. */
-    private fun hhrRow(cells: List<String>, bold: Boolean = false): Block {
+    /**
+     * One grid row: each cell wraps inside its column; the row is as tall as its tallest cell. With a [link], the
+     * COORDINATES cell is drawn in the link colour and its area is passed to [onLink] when the row is drawn.
+     */
+    private fun hhrRow(cells: List<String>, bold: Boolean = false, link: String? = null, onLink: (Float, Float, Float, Float, String) -> Unit = { _, _, _, _, _ -> }): Block {
         val widths = hhrColumnPoints
         val p = hhrPaint(bold)
-        val layouts = cells.mapIndexed { i, t -> hhrLayout(t, p, widths[i] - HHR_PAD_H * 2) }
+        val linkPaint = hhrPaint(bold, color = HHR_LINK)
+        val layouts = cells.mapIndexed { i, t -> hhrLayout(t, if (link != null && i == HHR_COORDINATES_COLUMN) linkPaint else p, widths[i] - HHR_PAD_H * 2) }
         val h = layouts.maxOf { it.height }.toFloat() + HHR_PAD_V * 2
         return Block(h) { c, y ->
             var x = HHR_M
             layouts.forEachIndexed { i, l ->
                 c.drawRect(x, y, x + widths[i], y + h, hhrGrid)
                 c.drawLayout(l, x + HHR_PAD_H, y + HHR_PAD_V)
+                if (link != null && i == HHR_COORDINATES_COLUMN) onLink(x, y, x + widths[i], y + h, link)
                 x += widths[i]
             }
         }
@@ -533,6 +542,10 @@ object HouseholderReportPdf {
 
     fun writeRecordTable(r: HhrReport, out: OutputStream) {
         val pages = mutableListOf<MutableList<(Canvas) -> Unit>>()
+        // The Google Maps links, collected as the pages are drawn (the page being drawn is [drawing]).
+        val links = mutableListOf<PdfLink>()
+        var drawing = 0
+        val onLink = { l: Float, t: Float, rt: Float, b: Float, url: String -> links += PdfLink(drawing, l, t, rt, b, url) }
         val top = HHR_M
         val bottom = LETTER_H - HHR_M - HHR_FOOTER_H
         var y = top
@@ -557,7 +570,7 @@ object HouseholderReportPdf {
         } else {
             r.blocks.forEachIndexed { bi, b ->
                 if (bi > 0) add(gap(HHR_LINE_H))
-                val rows = b.entries.mapIndexed { i, e -> hhrRow(hhrCells(i + 1, e, r.names, r.date)) }
+                val rows = b.entries.mapIndexed { i, e -> hhrRow(hhrCells(i + 1, e, r.names, r.date), link = hhrMapsUrl(e), onLink = onLink) }
                 val lead = mutableListOf<Block>().apply {
                     if (r.consolidated) this.add(hhrText("Assigned Publisher: ${b.publisher}"))
                     if (rows.isEmpty()) this.add(hhrText("No householder records.")) else { this.add(hhrHeaderRow()); this.add(rows.first()) }
@@ -574,6 +587,7 @@ object HouseholderReportPdf {
         val doc = PdfDocument()
         try {
             pages.forEachIndexed { i, actions ->
+                drawing = i
                 val page = doc.startPage(PdfDocument.PageInfo.Builder(LETTER_W, LETTER_H, i + 1).create())
                 val c = page.canvas
                 c.drawColor(Color.WHITE)
@@ -584,7 +598,8 @@ object HouseholderReportPdf {
                 }
                 doc.finishPage(page)
             }
-            doc.writeTo(out)
+            val bytes = java.io.ByteArrayOutputStream().also { doc.writeTo(it) }.toByteArray()
+            out.write(PdfLinks.add(bytes, links))
         } finally {
             doc.close()
         }

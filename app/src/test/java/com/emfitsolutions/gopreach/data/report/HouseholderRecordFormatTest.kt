@@ -30,10 +30,12 @@ class HouseholderRecordFormatTest {
         province: String? = null,
         municipality: String? = null,
         barangay: String? = null,
+        lat: Double? = null,
+        lng: Double? = null,
     ) = HouseholderReportEntry(
         person = InterestedPerson(
             id = name, name = name, pipelineStage = stage, remarks = remarks, gender = gender, publisherPersonId = "pub1",
-            province = province, cityMunicipality = municipality, barangay = barangay,
+            province = province, cityMunicipality = municipality, barangay = barangay, gpsLat = lat, gpsLng = lng,
         ),
         assignedPublisher = "Ana M. Reyes",
         visits = emptyList(),
@@ -43,9 +45,27 @@ class HouseholderRecordFormatTest {
     )
 
     @Test
-    fun theTemplatesColumnsAndWidthsFillTheLetterWidth() {
-        assertEquals(listOf("NO.", "NAME", "STATUS", "GENDER", "LAST VISIT", "ELAPSE DAYS", "VISITED BY", "REMARKS"), hhrColumns)
-        assertEquals(539.5f, hhrColumnPoints.sum(), 0.01f)
+    fun theColumnsAndWidthsFillALandscapeLetterPage() {
+        assertEquals(listOf("NO.", "NAME", "STATUS", "GENDER", "LAST VISIT", "ELAPSE DAYS", "VISITED BY", "COORDINATES", "REMARKS"), hhrColumns)
+        assertEquals("COORDINATES", hhrColumns[HHR_COORDINATES_COLUMN])
+        assertEquals(hhrColumns.size, hhrColumnPoints.size)
+        assertEquals(720f, hhrColumnPoints.sum(), 0.01f)
+        assertEquals(792, HHR_PAGE_W)
+        assertEquals(612, HHR_PAGE_H)
+    }
+
+    @Test
+    fun coordinatesDecimalDegreesAGoogleMapsLinkOrADash() {
+        assertEquals("16.519284, 121.181562", hhrCoordinates(16.519284, 121.181562))
+        assertEquals("16.519284, 121.181562", hhrCoordinates(16.5192841234, 121.18156249))
+        assertEquals("16.5, 121", hhrCoordinates(16.5, 121.0))
+        assertEquals("-33.86882, 151.2093", hhrCoordinates(-33.8688197, 151.2093))
+        assertEquals("—", hhrCoordinates(null, 121.0))
+        assertEquals("—", hhrCoordinates(0.0, 0.0))
+        assertEquals("https://www.google.com/maps/search/?api=1&query=16.519284,121.181562", hhrMapsUrl(16.519284, 121.181562))
+        assertEquals(null, hhrMapsUrl(null, null))
+        assertEquals(null, hhrMapsUrl(entry("x")))
+        assertEquals("https://www.google.com/maps/search/?api=1&query=16.4832,121.15", hhrMapsUrl(entry("x", lat = 16.4832, lng = 121.15)))
     }
 
     @Test
@@ -63,15 +83,16 @@ class HouseholderRecordFormatTest {
         val names = mapOf("pub9" to "Ana")
         val visit = Visit(visitDate = at(2026, 12, 4), visitTime = at(2026, 12, 4, 9), topicDiscussed = "Interested", publisherPersonId = "pub9")
         assertEquals(
-            listOf("3", "ANA REYES", "Searching", "Female", "12/04/2026 09:00 AM", "2 days ago", "Ana", "Interested"),
-            hhrCells(3, entry("ana  reyes", remarks = "Has a dog", gender = Gender.FEMALE, visit = visit), names, now, zone),
+            listOf("3", "ANA REYES", "Searching", "Female", "12/04/2026 09:00 AM", "2 days ago", "Ana", "16.4832, 121.15", "Interested"),
+            hhrCells(3, entry("ana  reyes", remarks = "Has a dog", gender = Gender.FEMALE, visit = visit, lat = 16.4832, lng = 121.15), names, now, zone),
         )
         assertEquals(
-            listOf("1", "BEN CRUZ", "Bible Study", "", "Never Visited", "---", "---", ""),
-            hhrCells(1, entry("Ben Cruz", PipelineStage.BIBLE_STUDY), names, now, zone),
+            listOf("1", "BEN CRUZ", "Bible Study", "", "Never Visited", "---", "---", "16.519284, 121.181562", ""),
+            hhrCells(1, entry("Ben Cruz", PipelineStage.BIBLE_STUDY, lat = 16.519284, lng = 121.181562), names, now, zone),
         )
-        // Never visited: the record's own remarks.
-        assertEquals("Has a dog", hhrCells(1, entry("x", remarks = "Has a dog"), names, now, zone)[7])
+        // Never visited: the record's own remarks; no GPS: a dash.
+        assertEquals("Has a dog", hhrCells(1, entry("x", remarks = "Has a dog"), names, now, zone)[8])
+        assertEquals("—", hhrCells(1, entry("x"), names, now, zone)[7])
         // A visit without its time of day: the date only.
         assertEquals("12/02/2026", hhrCells(1, entry("x", visit = Visit(visitDate = at(2026, 12, 2))), names, now, zone)[4])
     }

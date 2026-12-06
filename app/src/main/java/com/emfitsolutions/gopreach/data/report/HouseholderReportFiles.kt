@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
@@ -73,15 +74,32 @@ object HouseholderReportFiles {
         context.startActivity(Intent.createChooser(intent, "Share ${file.name}"))
     }
 
-    /** Opens the system print dialog (its own preview, printer choice and "Save as PDF") for a finished PDF, on A4 portrait. */
+    /**
+     * Opens the system print dialog (its own preview, printer choice and "Save as PDF") for a finished PDF, on the paper
+     * its first page is made for: A4 portrait for the reports with visit records, US Letter landscape for House Holder
+     * Records (information only).
+     */
     fun print(context: Context, file: File): Boolean {
         val manager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
+        val size = runCatching {
+            PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { r -> r.openPage(0).use { it.width to it.height } }
+        }.getOrNull()
         val attributes = PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setMediaSize(mediaFor(size))
             .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
             .build()
         manager.print(file.nameWithoutExtension, PdfFilePrintAdapter(file), attributes)
         return true
+    }
+
+    /** The paper of a page [size] in points: US Letter (612 × 792) or A4, turned when the page is wider than tall. */
+    private fun mediaFor(size: Pair<Int, Int>?): PrintAttributes.MediaSize {
+        if (size == null) return PrintAttributes.MediaSize.ISO_A4
+        val (w, h) = size
+        val short = minOf(w, h)
+        val long = maxOf(w, h)
+        val paper = if (kotlin.math.abs(short - 612) <= 2 && kotlin.math.abs(long - 792) <= 2) PrintAttributes.MediaSize.NA_LETTER else PrintAttributes.MediaSize.ISO_A4
+        return if (w > h) paper.asLandscape() else paper.asPortrait()
     }
 
     /** Hands an already-made PDF to the print framework unchanged, so the printout is exactly the previewed file. */

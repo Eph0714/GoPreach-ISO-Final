@@ -3,11 +3,14 @@ package com.emfitsolutions.gopreach.data.report
 import com.emfitsolutions.gopreach.data.model.Gender
 import com.emfitsolutions.gopreach.data.model.InterestedPerson
 import com.emfitsolutions.gopreach.data.model.PipelineStage
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 
 /*
  * The House Holder Records report (Householder Records Only), as the reference template "HOUSE HOLDER RECOR1.docx"
@@ -19,23 +22,37 @@ import java.util.TimeZone
  *   Assigned Publisher: EPHRAIM M. FERNANDEZ
  *   Field Service Group: Group 5
  *   Province: … / Municipality: … / Barangay: …
- *   NO. | NAME | STATUS | GENDER | LAST VISIT | ELAPSE DAYS | VISITED BY | REMARKS   (a plain grid)
+ *   NO. | NAME | STATUS | GENDER | LAST VISIT | ELAPSE DAYS | VISITED BY | COORDINATES | REMARKS   (a plain grid)
  *   House holder Summary: Searching / Return visit / Bible Study / Total
  *
- * US Letter, portrait, half-inch margins, a narrow sans-serif at 10 pt. The column header repeats on every page; a
- * long name or remark wraps inside its cell.
+ * US Letter, landscape, half-inch margins, a narrow sans-serif at 10 pt. The column header repeats on every page; a
+ * long name or remark wraps inside its cell. The coordinates open the place in Google Maps (in the PDF and the preview).
  */
 
 const val HHR_TITLE = "HOUSE HOLDER RECORDS"
-val hhrColumns = listOf("NO.", "NAME", "STATUS", "GENDER", "LAST VISIT", "ELAPSE DAYS", "VISITED BY", "REMARKS")
+val hhrColumns = listOf("NO.", "NAME", "STATUS", "GENDER", "LAST VISIT", "ELAPSE DAYS", "VISITED BY", "COORDINATES", "REMARKS")
 
-/** The template's column widths in twentieths of a point (they fill the 7.5" between the margins). */
-val hhrColumnTwips = listOf(562, 2172, 1117, 964, 1276, 1417, 1559, 1723)
+/** Where the COORDINATES column is (its cell is a Google Maps link). */
+const val HHR_COORDINATES_COLUMN = 7
+
+/**
+ * The column widths in twentieths of a point. They fill the 10" between the half-inch margins of a landscape Letter
+ * page: LAST VISIT ("12/05/2026 09:45 AM") and COORDINATES ("16.519284, 121.181562") fit on one line, and NAME and
+ * REMARKS share what is left.
+ */
+val hhrColumnTwips = listOf(560, 2200, 1200, 960, 2000, 1400, 1600, 2250, 2230)
+
+/** US Letter, landscape, in points. */
+const val HHR_PAGE_W = 792
+const val HHR_PAGE_H = 612
 val hhrColumnPoints: List<Float> get() = hhrColumnTwips.map { it / 20f }
 
 const val HHR_FONT_SIZE = 10f
 const val HHR_NEVER_VISITED = "Never Visited"
 const val HHR_NONE = "---"
+
+/** What the COORDINATES column shows for a record without GPS coordinates. */
+const val HHR_NO_COORDINATES = "—"
 const val HHR_SUMMARY_TITLE = "House holder Summary:"
 
 /** A cell longer than this ends in "…" so that one row can never be taller than a page. */
@@ -116,6 +133,24 @@ fun hhrSummaryLines(people: List<InterestedPerson>): List<String> {
     )
 }
 
+/** At most six decimal places, rounded from the exact stored value (as Dart's toStringAsFixed does), no trailing zeros. */
+private fun decimal(v: Double): String {
+    val s = BigDecimal(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    return if (s == "-0") "0" else s
+}
+
+/** True when [lat] / [lng] are a real GPS position (missing, out of range or exactly 0, 0 is "no coordinates"). */
+fun hhrHasCoordinates(lat: Double?, lng: Double?): Boolean =
+    lat != null && lng != null && lat.isFinite() && lng.isFinite() && abs(lat) <= 90 && abs(lng) <= 180 && !(lat == 0.0 && lng == 0.0)
+
+/** "16.519284, 121.181562": decimal degrees as stored, with at most six decimal places; "—" without coordinates. */
+fun hhrCoordinates(lat: Double?, lng: Double?): String =
+    if (hhrHasCoordinates(lat, lng)) "${decimal(lat!!)}, ${decimal(lng!!)}" else HHR_NO_COORDINATES
+
+/** The Google Maps link of the COORDINATES cell, or null without coordinates. */
+fun hhrMapsUrl(lat: Double?, lng: Double?): String? =
+    if (hhrHasCoordinates(lat, lng)) "https://www.google.com/maps/search/?api=1&query=${decimal(lat!!)},${decimal(lng!!)}" else null
+
 /** "[Publisher Full Name] Householder Records" / "[FS Group Name] Householder Records" (without the extension). */
 fun hhrFileBase(name: String): String = "${oneLine(name)} Householder Records"
 
@@ -136,9 +171,13 @@ fun hhrCells(number: Int, e: HouseholderReportEntry, names: Map<String, String>,
         hhrLastVisit(last, zone),
         hhrElapsed(last, now, zone),
         hhrCell(by),
+        hhrCoordinates(e.person.gpsLat, e.person.gpsLng),
         hhrCell(remarks),
     )
 }
+
+/** The Google Maps link of a record's COORDINATES cell, or null. */
+fun hhrMapsUrl(e: HouseholderReportEntry): String? = hhrMapsUrl(e.person.gpsLat, e.person.gpsLng)
 
 /** One publisher's block: their name (in capitals) and records. A publisher's own report has one. */
 class HhrBlock(val publisher: String, val entries: List<HouseholderReportEntry>)

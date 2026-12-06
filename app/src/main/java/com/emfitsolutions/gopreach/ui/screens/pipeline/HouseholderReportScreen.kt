@@ -619,7 +619,7 @@ private fun ReportPreview(file: File, data: HouseholderReportData, onBack: () ->
                         PrivacyNote()
                     }
                 }
-                if (isPdf) PdfPages(file, Modifier.weight(1f)) else ExcelRows(data, Modifier.weight(1f))
+                if (isPdf) PdfPageViewer(file, Modifier.weight(1f)) else ExcelRows(data, Modifier.weight(1f))
             }
         }
     }
@@ -646,58 +646,6 @@ private fun ExcelRows(d: HouseholderReportData, modifier: Modifier) {
                     Text(plural(e.visitCount, "visit"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        }
-    }
-}
-
-/** The PDF's pages, drawn one at a time as they scroll into view; − / + zoom, with sideways scrolling when zoomed in. */
-@Composable
-private fun PdfPages(file: File, modifier: Modifier) {
-    val renderer = remember(file) {
-        runCatching { PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) }.getOrNull()
-    }
-    DisposableEffect(renderer) { onDispose { runCatching { renderer?.close() } } }
-    if (renderer == null) {
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text("The preview could not be shown. The file can still be printed, saved or shared.") }
-        return
-    }
-    val lock = remember(renderer) { Mutex() }
-    var zoom by remember { mutableStateOf(1f) }
-    val screenW = LocalConfiguration.current.screenWidthDp
-    Box(modifier.fillMaxWidth().background(Color(0xFFE0E0E0))) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().horizontalScroll(rememberScrollState()),
-            contentPadding = PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(renderer.pageCount) { index ->
-                val widthDp = ((screenW - 16) * zoom).dp
-                val page by produceState<Bitmap?>(null, index) {
-                    value = withContext(Dispatchers.IO) {
-                        lock.withLock {
-                            runCatching {
-                                renderer.openPage(index).use { p ->
-                                    val w = 1240 // ~150 dpi for A4: sharp enough to read when zoomed in
-                                    val bmp = Bitmap.createBitmap(w, (w.toFloat() * p.height / p.width).toInt(), Bitmap.Config.ARGB_8888)
-                                    bmp.eraseColor(android.graphics.Color.WHITE)
-                                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    bmp
-                                }
-                            }.getOrNull()
-                        }
-                    }
-                }
-                val bmp = page
-                if (bmp == null) Box(Modifier.width(widthDp).height(widthDp * 1.414f).background(Color.White), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                else Image(bmp.asImageBitmap(), contentDescription = "Page ${index + 1}", contentScale = ContentScale.FillWidth, modifier = Modifier.width(widthDp).background(Color.White))
-            }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).navigationBarsPadding(),
-        ) {
-            FilledTonalButton(onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f) }, enabled = zoom > 1f) { Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out") }
-            FilledTonalButton(onClick = { zoom = (zoom + 0.5f).coerceAtMost(3f) }, enabled = zoom < 3f) { Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in") }
         }
     }
 }
