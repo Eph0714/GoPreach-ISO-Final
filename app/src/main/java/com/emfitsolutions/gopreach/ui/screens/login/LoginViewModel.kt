@@ -206,6 +206,12 @@ class LoginViewModel(
         }
     }
 
+    /** Back from "Set up my account": the new username is filled in and the person types the password they just chose. */
+    fun onAccountSetUp(username: String) {
+        onUsernameChange(username)
+        _uiState.update { it.copy(password = "", notice = "Username ready" to "Sign in with $username and the password you just chose.") }
+    }
+
     fun onUsernameChange(value: String) {
         val before = _uiState.value
         val changedAccount = value.trim() != before.username.trim()

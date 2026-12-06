@@ -37,6 +37,7 @@ private const val K_LAST_SIGN_IN = "lastSignInAt"
 private const val K_ENDED = "sessionEndedElsewhere"
 private const val K_DEVICE_ID = "deviceId"
 private const val K_TRUSTED = "trustedToken"
+private const val K_SETUP = "setupTicket"
 private const val EARLY_REFRESH_MS = 60_000L
 
 /**
@@ -200,6 +201,118 @@ class HttpAuthService(
     override suspend fun decideLoginRequest(id: String, approve: Boolean): Boolean {
         val token = idToken(false) ?: return false
         return runCatching { post("/v1/auth/login-requests/$id/" + if (approve) "approve" else "deny", JsonObject(emptyMap()), token); true }.getOrDefault(false)
+    }
+
+    // ---- link and sign-up requests an officer approves ----
+
+    override suspend fun pendingLinkRequests(): List<PendingLinkRequest> {
+        val token = idToken(false) ?: return emptyList()
+        val reply = try {
+            get("/v1/companion/link-requests", token)
+        } catch (e: AuthFailure.SessionEnded) {
+            idToken(true)
+            return emptyList()
+        }
+        return parseLinkRequests(reply)
+    }
+
+    override suspend fun decideLinkRequest(id: String, approve: Boolean): Boolean {
+        val token = idToken(false) ?: return false
+        return runCatching { post("/v1/companion/link-requests/$id/" + if (approve) "approve" else "deny", JsonObject(emptyMap()), token); true }.getOrDefault(false)
+    }
+
+    // ---- "Set up my account" ----
+
+    override suspend fun setupFind(firstName: String, middleName: String, lastName: String, suffix: String): List<SetupCandidate> {
+        val reply = setupPost("/v1/public/companion/match", buildJsonObject {
+            put("firstName", JsonPrimitive(firstName)); put("middleName", JsonPrimitive(middleName)); put("lastName", JsonPrimitive(lastName)); put("suffix", JsonPrimitive(suffix))
+        })
+        return (reply["candidates"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            SetupCandidate(o.string("ref") ?: return@mapNotNull null, o.string("name").orEmpty(), o.string("congregation"))
+        }
+    }
+
+    override suspend fun setupRequest(candidate: SetupCandidate): SetupTicket {
+        val reply = setupPost("/v1/public/companion/link-request", buildJsonObject {
+            put("ref", JsonPrimitive(candidate.ref)); put("device", deviceJson()); put("purpose", JsonPrimitive("signup"))
+        })
+        val ticket = SetupTicket(
+            requestId = reply.string("requestId") ?: throw SetupFailure.Other("The server did not accept the request."),
+            pollToken = reply.string("pollToken").orEmpty(),
+            expiresAtMillis = (reply["expiresAt"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L,
+            name = candidate.name, congregation = candidate.congregation,
+        )
+        runCatching { prefs.edit { putString(K_SETUP, DocJson.encodeToString(JsonObject.serializer(), ticketJson(ticket))) } }
+        return ticket
+    }
+
+    override suspend fun setupStatus(ticket: SetupTicket): SetupStatus {
+        val reply = try {
+            setupPost("/v1/public/companion/link-status", setupTicketBody(ticket))
+        } catch (e: SetupFailure.Other) {
+            return SetupStatus.EXPIRED // 404: unknown or used up
+        }
+        return when (reply.string("status")) {
+            "pending" -> SetupStatus.PENDING
+            "approved" -> SetupStatus.APPROVED
+            "denied" -> SetupStatus.DENIED
+            else -> SetupStatus.EXPIRED
+        }
+    }
+
+    override suspend fun setupCancel(ticket: SetupTicket) {
+        runCatching { setupPost("/v1/public/companion/link-cancel", setupTicketBody(ticket)) }
+        forgetSetupTicket()
+    }
+
+    override suspend fun setupCreate(ticket: SetupTicket, username: String, password: String) {
+        setupPost("/v1/public/companion/signup", buildJsonObject {
+            put("requestId", JsonPrimitive(ticket.requestId)); put("pollToken", JsonPrimitive(ticket.pollToken))
+            put("username", JsonPrimitive(username)); put("password", JsonPrimitive(password))
+        })
+        forgetSetupTicket()
+    }
+
+    override fun savedSetupTicket(): SetupTicket? = runCatching {
+        val o = DocJson.parseToJsonElement(prefs.getString(K_SETUP, null) ?: return null) as? JsonObject ?: return null
+        SetupTicket(
+            o.string("requestId") ?: return null, o.string("pollToken") ?: return null,
+            (o["expiresAt"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L, o.string("name").orEmpty(), o.string("congregation"),
+        )
+    }.getOrNull()
+
+    override fun forgetSetupTicket() { runCatching { prefs.edit { remove(K_SETUP) } } }
+
+    private fun ticketJson(t: SetupTicket) = buildJsonObject {
+        put("requestId", JsonPrimitive(t.requestId)); put("pollToken", JsonPrimitive(t.pollToken)); put("expiresAt", JsonPrimitive(t.expiresAtMillis))
+        put("name", JsonPrimitive(t.name)); t.congregation?.let { put("congregation", JsonPrimitive(it)) }
+    }
+
+    private fun setupTicketBody(t: SetupTicket) = buildJsonObject { put("requestId", JsonPrimitive(t.requestId)); put("pollToken", JsonPrimitive(t.pollToken)) }
+
+    /** One public POST of the sign-up flow; every refusal becomes the [SetupFailure] the screen explains. */
+    private suspend fun setupPost(path: String, body: JsonObject): JsonObject {
+        val response: HttpResponse = try {
+            client.post("$baseUrl$path") { contentType(ContentType.Application.Json); setBody(DocJson.encodeToString(JsonObject.serializer(), body)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SetupFailure.Network()
+        }
+        val json = runCatching { DocJson.parseToJsonElement(response.bodyAsText()) as? JsonObject }.getOrNull()
+        val code = response.status.value
+        if (code in 200..299) return json ?: JsonObject(emptyMap())
+        val error = json?.string("error")
+        throw when {
+            error == "account-exists" -> SetupFailure.AccountExists()
+            error == "username-taken" -> SetupFailure.UsernameTaken()
+            error == "bad-username" || error == "weak-password" -> SetupFailure.Invalid(json?.string("message") ?: "Check the username and password.")
+            error == "not-approved" -> SetupFailure.NotApproved()
+            error == "expired-ref" -> SetupFailure.Other("That search is too old. Search for your name again.")
+            code == 429 || error == "too-many-requests" -> SetupFailure.TooMany()
+            else -> SetupFailure.Other("The server answered $code. Try again later.")
+        }
     }
 
     override fun takeSessionEndedNotice(): Boolean {
@@ -366,3 +479,16 @@ class HttpAuthService(
         }
     }
 }
+
+/** GET /v1/companion/link-requests: the requests this person may approve. */
+internal fun parseLinkRequests(reply: JsonObject): List<PendingLinkRequest> =
+    (reply["requests"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { element ->
+        val o = element as? JsonObject ?: return@mapNotNull null
+        fun s(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        fun l(k: String) = (o[k] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+        PendingLinkRequest(
+            id = s("id") ?: return@mapNotNull null, personId = s("personId").orEmpty(), name = s("name").orEmpty(), congregation = s("congregation"),
+            purpose = if (s("purpose") == "signup") LinkRequestPurpose.SIGNUP else LinkRequestPurpose.COMPANION,
+            device = s("device"), requestedAtMillis = l("requestedAt"), expiresAtMillis = l("expiresAt"), self = (o["self"] as? JsonPrimitive)?.content == "true",
+        )
+    }

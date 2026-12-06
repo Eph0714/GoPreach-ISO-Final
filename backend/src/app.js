@@ -5,6 +5,7 @@ import { authenticate } from './auth.js';
 import { randomBytes } from 'node:crypto';
 import { loadActor, authorizeWrite, canReadRow, loadGrant } from './policy/index.js';
 import { rateLimit } from './rateLimit.js';
+import { config } from './config.js';
 import { mayViewTemporaryPassword } from './policy/rules.js';
 import { mountFiles } from './files.js';
 import { mountVoice } from './voice.js';
@@ -29,6 +30,11 @@ const MAX_WATCH_SECONDS = 25;
 // Top-level names, or subcollection paths like "interestedPeople/abc/visits".
 const COLLECTION_RE = new RegExp("^[A-Za-z][A-Za-z0-9_]{0,63}(/[A-Za-z0-9_-]{1,100}/[A-Za-z][A-Za-z0-9_]{0,63})?$");
 const ID_RE = /^[^/\\\s][^/\\]{0,189}$/;
+const OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const COMPANION_CORS_PATH = /^\/v1\/(companion\/|public\/companion\/|sync\/push$|duplicates\/check$|security\/devices$|auth\/logout$)/;
+/** Fields only Ministry Coordinates Tracker writes (companion.js); kept on Searching / Return Visit / Bible Study records and their visits. */
+export const COMPANION_FIELDS = ['visitedByNames', 'companionOrigin'];
+const keepsCompanionFields = (collection) => collection === 'interestedPeople' || /^interestedPeople\/[^/]+\/visits$/.test(collection);
 
 /**
  * Builds the API. `store` is a MemoryStore or MysqlStore (see store.js).
@@ -55,6 +61,15 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // Hostinger's HTTPS proxy sits in front: use the real client address for rate limiting
   app.use(helmet());
+  // The Ministry Coordinates Tracker web app (another origin) may call ONLY the companion endpoints and push; bearer tokens, never cookies.
+  const companionOrigins = new Set(authOptions.companionOrigins ?? config.companionOrigins);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (!origin || !companionOrigins.has(origin) || !COMPANION_CORS_PATH.test(req.path)) return next();
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' });
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/v1/health', (req, res) => res.json({ ok: true, ...health() }));
@@ -173,10 +188,21 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
         results.push({ collection, id, status: 'invalid', reason: 'data must be an object' });
         continue;
       }
+      // An op may carry an "opId" (the companion app's queue id): an op that already succeeded is answered from its first result, never applied twice.
+      const opKey = typeof op.opId === 'string' && OP_ID_RE.test(op.opId) ? `${req.personId}:${op.opId}` : null;
+      if (opKey) {
+        const done = await store.secGet('cop', opKey).catch(() => null);
+        if (done && done.personId === req.personId) { results.push({ collection, id, ...done.data.result, replayed: true }); continue; }
+      }
       try {
         const result = await store.transaction(async (tx) => {
           const actor = await loadActor(req.personId, tx.get, tx.list);
           const existing = await tx.get(collection, id);
+          // The GoPreach app rewrites whole records and drops fields it does not know: the fields only the companion app writes are kept when a write leaves them out.
+          if (op.op === 'set' && existing && !existing.deleted && keepsCompanionFields(collection)) {
+            const kept = Object.fromEntries(COMPANION_FIELDS.filter((k) => existing.data?.[k] !== undefined && !(k in op.data)).map((k) => [k, existing.data[k]]));
+            if (Object.keys(kept).length) op.data = { ...op.data, ...kept };
+          }
           // Someone who is never sent a person's temporary password saves the person without it: that must not erase it for the Admin, nor look like a change they are not allowed to make.
           // (It is cleared on the server when the person changes their own password; an Admin writing the record decides it themselves.)
           let data = op.data;
@@ -202,6 +228,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
           return { status: 'ok', ...written };
         });
         results.push({ collection, id, ...result });
+        if (opKey && result.status === 'ok') await store.secPut('cop', opKey, req.personId, { result, at: Date.now() }).catch((e) => console.error('op id not saved', e.message));
       } catch (e) {
         console.error('push op failed', collection, id, e);
         results.push({ collection, id, status: 'invalid', reason: 'Server error' });

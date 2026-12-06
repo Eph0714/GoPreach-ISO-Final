@@ -1,4 +1,4 @@
-import { congregationOf, pickUsername } from './store.js';
+import { congregationOf, pickUsername, subcollectionPattern } from './store.js';
 import { MemoryCoData, attachCo } from './coStore.js';
 
 /** In-memory store with the same contract as MysqlStore — for tests and for running the API with no database. */
@@ -86,10 +86,13 @@ export class MemoryStore {
   /** The sequence number of the latest change (0 when there is none): where a new watcher starts. */
   async headSeq() { return this.seq; }
 
-  async changesSince(seq, { collections = null, congregations = null, limit = 500 } = {}) {
+  /** [subcollections]: patterns like "interestedPeople/*\/visits" (see subcollectionPattern), matched in addition to [collections]. */
+  async changesSince(seq, { collections = null, subcollections = null, congregations = null, limit = 500 } = {}) {
+    const patterns = (subcollections ?? []).map((p) => new RegExp(subcollectionPattern(p)));
+    const wanted = (c) => (!collections && !patterns.length) || (collections ?? []).includes(c) || patterns.some((re) => re.test(c));
     return [...this.docs.values()]
       .filter((d) => d.seq > seq)
-      .filter((d) => !collections || collections.includes(d.collection))
+      .filter((d) => wanted(d.collection))
       .sort((a, b) => a.seq - b.seq)
       .slice(0, limit)
       .map((d) => ({ collection: d.collection, id: d.id, data: structuredClone(d.data), version: d.version, seq: d.seq, deleted: d.deleted }));
@@ -200,6 +203,8 @@ export class MemoryStore {
       .map((r) => ({ id: r.id, personId: r.personId, data: structuredClone(r.data), createdAt: r.createdAt, updatedAt: r.updatedAt, n: r.n }));
   }
   async secDelete(kind, id) { (this.sec ??= new Map()).delete(`${kind}/${id}`); }
+  /** Housekeeping: removes the documents of [kind] not written since [before] (ms). */
+  async secPurgeKind(kind, before) { const m = (this.sec ??= new Map()); let n = 0; for (const [k, r] of m) if (r.kind === kind && r.updatedAt < before) { m.delete(k); n += 1; } return n; }
   async deleteRefreshTokensBySession(personId, sessionId) { for (const [k, v] of (this.refresh ??= new Map())) if (v.personId === personId && v.sessionId === sessionId) this.refresh.delete(k); }
 
   async close() {}

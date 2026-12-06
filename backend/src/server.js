@@ -2,6 +2,7 @@ import { config } from './config.js';
 import { createStore } from './store.js';
 import { createApp } from './app.js';
 import { smtpMailer } from './loginApproval.js';
+import { purgeCompanionDocs } from './companion.js';
 
 /**
  * The server starts listening FIRST and connects to the database in the background, so a wrong database setting shows up
@@ -66,7 +67,11 @@ const app = createApp(lazyStore, { devAuth: process.env.AUTH_MODE === 'dev', hea
 const server = app.listen(config.port, () => console.log(`GoPreach API listening on ${config.port} (${config.nodeEnv}, store=${config.store})`));
 
 // Hourly housekeeping: login requests and e-mail codes live minutes; they are dropped an hour after they expire.
-const purgeTimer = setInterval(() => { store?.purgeChallenges?.().catch((e) => console.error('Challenge cleanup failed:', e.code ?? e.message)); }, 3_600_000);
+// Ministry Coordinates Tracker: link requests are kept 30 days after their last change, replayed-write results (opId) 90 days.
+const purgeTimer = setInterval(() => {
+  store?.purgeChallenges?.().catch((e) => console.error('Challenge cleanup failed:', e.code ?? e.message));
+  purgeCompanionDocs(store).catch((e) => console.error('Companion cleanup failed:', e.code ?? e.message));
+}, 3_600_000);
 purgeTimer.unref();
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

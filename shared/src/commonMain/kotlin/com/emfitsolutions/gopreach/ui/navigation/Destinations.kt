@@ -21,7 +21,7 @@ object Destinations {
      * The "Back to Home" button is on EVERY opened form (main forms and the add / edit / detail screens opened from them) - everything except the two homepages
      * themselves and the screens a person sees before there is a home to go back to (sign-in, forgot password, the forced password change, About).
      */
-    private val withoutHomeButton: Set<String> get() = setOf("login", "about", "forgot_password", "forced_password_change", "admin_home", "publisher_home")
+    private val withoutHomeButton: Set<String> get() = setOf("login", "about", "forgot_password", "account_setup", "forced_password_change", "admin_home", "publisher_home")
 
     /** Whether the screen at [route] shows the "Back to Home" button. */
     fun hasHomeButton(route: String?): Boolean = route != null && route !in withoutHomeButton
@@ -33,6 +33,8 @@ object Destinations {
     // Phase 2
     const val FORCED_PASSWORD_CHANGE = "forced_password_change"
     const val FORGOT_PASSWORD = "forgot_password"
+    /** "First time? Set up my account": a publisher record without a username, approved by an officer. */
+    const val ACCOUNT_SETUP = "account_setup"
 
     // Role-based landing points (real dashboards land in Phase 3-5; placeholders for now)
     const val ADMIN_HOME = "admin_home"

@@ -181,4 +181,66 @@ class HttpAuthServiceTest {
         auth.signIn("p1@gopreach.internal", "pw")
         assertTrue(bodies.last().contains("\"id\":\"$id\""), "the same installation keeps the same device id")
     }
+
+    // ---- "Set up my account" and the requests an officer approves ----
+
+    @Test fun setUpMyAccountAsksAsASignUpKeepsTheTicketAndCreatesTheUsernameWithoutSigningIn() = runTest {
+        val bodies = mutableMapOf<String, String>()
+        val engine = MockEngine { req ->
+            val path = req.url.encodedPath
+            bodies[path] = req.body.toByteArray().decodeToString()
+            when (path) {
+                "/v1/public/companion/match" -> respond("""{"candidates":[{"ref":"sealed1","name":"Maria Santos","congregation":"Bayombong"}]}""", HttpStatusCode.OK, json)
+                "/v1/public/companion/link-request" -> respond("""{"requestId":"rq1","pollToken":"pt1","expiresAt":99}""", HttpStatusCode.Created, json)
+                "/v1/public/companion/link-status" -> respond("""{"status":"approved","purpose":"signup"}""", HttpStatusCode.OK, json)
+                "/v1/public/companion/signup" -> respond("""{"ok":true,"username":"maria.s"}""", HttpStatusCode.Created, json)
+                else -> respond("{}", HttpStatusCode.NotFound, json)
+            }
+        }
+        val stores = MemoryStores()
+        val auth = service(stores, engine)
+        val found = auth.setupFind("Maria", "", "Santos", "")
+        assertEquals(listOf(SetupCandidate("sealed1", "Maria Santos", "Bayombong")), found)
+        val ticket = auth.setupRequest(found.single())
+        assertTrue(bodies["/v1/public/companion/link-request"]!!.contains("\"purpose\":\"signup\""))
+        // The wait survives closing the app.
+        assertEquals(ticket, service(stores, engine).savedSetupTicket())
+        assertEquals(SetupStatus.APPROVED, auth.setupStatus(ticket))
+        auth.setupCreate(ticket, "maria.s", "Maria2026")
+        assertTrue(bodies["/v1/public/companion/signup"]!!.contains("\"username\":\"maria.s\""))
+        assertNull(auth.savedSetupTicket(), "the ticket is spent")
+        assertNull(auth.currentUser, "nothing is signed in: the person signs in with the new username")
+    }
+
+    @Test fun setUpRefusalsAreExplained() = runTest {
+        suspend fun refusal(error: String, code: HttpStatusCode): SetupFailure {
+            val engine = MockEngine { respond("""{"error":"$error","message":"Use at least 8 characters with a letter and a number"}""", code, json) }
+            return assertFailsWith<SetupFailure> { service(MemoryStores(), engine).setupCreate(SetupTicket("r", "p", 0, "N", null), "u.name", "x") }
+        }
+        assertTrue(refusal("account-exists", HttpStatusCode.Conflict) is SetupFailure.AccountExists)
+        assertTrue(refusal("username-taken", HttpStatusCode.Conflict) is SetupFailure.UsernameTaken)
+        assertTrue(refusal("not-approved", HttpStatusCode.Conflict) is SetupFailure.NotApproved)
+        assertTrue(refusal("too-many-requests", HttpStatusCode.TooManyRequests) is SetupFailure.TooMany)
+        val weak = refusal("weak-password", HttpStatusCode.UnprocessableEntity)
+        assertTrue(weak is SetupFailure.Invalid && weak.message!!.contains("8 characters"))
+        // An unknown or used-up request is simply "expired" while waiting.
+        val gone = MockEngine { respond("""{"error":"not-found"}""", HttpStatusCode.NotFound, json) }
+        assertEquals(SetupStatus.EXPIRED, service(MemoryStores(), gone).setupStatus(SetupTicket("r", "p", 0, "N", null)))
+    }
+
+    @Test fun linkRequestsAreReadWithTheirPurpose() {
+        val reply = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"requests":[{"id":"a","personId":"p1","name":"Juan Dela Cruz","congregation":"Bayombong","purpose":"companion","device":"Phone","requestedAt":5,"expiresAt":9,"self":false},
+               {"id":"b","personId":"p2","name":"Maria Santos","congregation":null,"purpose":"signup","device":null,"requestedAt":6,"expiresAt":10,"self":true},
+               {"name":"no id: skipped"}]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        val list = parseLinkRequests(reply)
+        assertEquals(2, list.size)
+        assertEquals(LinkRequestPurpose.COMPANION, list[0].purpose)
+        assertEquals("Bayombong", list[0].congregation)
+        assertEquals(LinkRequestPurpose.SIGNUP, list[1].purpose)
+        assertNull(list[1].congregation)
+        assertTrue(list[1].self)
+        assertEquals(10L, list[1].expiresAtMillis)
+    }
 }

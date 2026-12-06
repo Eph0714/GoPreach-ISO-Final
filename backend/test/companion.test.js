@@ -1,0 +1,360 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { MemoryStore } from '../src/memoryStore.js';
+import { createApp } from '../src/app.js';
+import { hashPassword } from '../src/passwords.js';
+import { nameParts, nameMatches } from '../src/companion.js';
+
+let store, server, base;
+const SECRET = 'test-secret-test-secret-test-secret';
+const put = (c, id, data) => store.transaction((tx) => tx.put(c, id, data, 'seed'));
+const person = (firstName, lastName, extra = {}) => ({ firstName, lastName, isSuperAdmin: false, activeAdminRole: null, activeCongregationId: 'congA', accountStatus: 'ACTIVE', ...extra });
+
+before(async () => {
+  store = new MemoryStore();
+  await put('congregations', 'congA', { name: 'Bayombong Congregation' });
+  await put('congregations', 'congB', { name: 'Solano Congregation' });
+  // Juan has no username or password (a publisher record without a user account).
+  await put('people', 'juan01', person('Juan', 'Dela Cruz', { middleInitial: 'S' }));
+  // Two different people with the same name, in two congregations.
+  await put('people', 'maria1', person('Maria', 'Santos'));
+  await put('people', 'maria2', person('Maria', 'Santos', { activeCongregationId: 'congB' }));
+  await put('people', 'pedro1', person('Pedro', 'Reyes', { extensionName: 'Jr.' }));
+  await put('people', 'other1', person('Ana', 'Lopez'));
+  await put('people', 'go0001', person('Group', 'Overseer', { activeGroupId: 'g1' }));
+  await put('people', 'sec001', person('Sec', 'Retary', { activeAdminRole: 'SECRETARY' }));
+  await put('people', 'gone01', person('Inactive', 'Person', { accountStatus: 'INACTIVE' }));
+  await put('groups', 'g1', { name: 'Group 1', congregationId: 'congA', overseerPersonId: 'go0001' });
+  await put('groups', 'g2', { name: 'Group 2', congregationId: 'congA', overseerPersonId: 'sec001' });
+  for (const [pid, gid] of [['juan01', 'g1'], ['go0001', 'g1'], ['other1', 'g2'], ['pedro1', 'g2']]) {
+    await put('roleAssignments', `ra_${pid}`, { personId: pid, congregationId: 'congA', roleType: 'PUBLISHER:REGULAR_PUBLISHER', status: 'ACTIVE', groupId: gid });
+  }
+  await put('roleAssignments', 'ra_sec', { personId: 'sec001', congregationId: 'congA', roleType: 'ADMIN:SECRETARY', status: 'ACTIVE' });
+  await store.createAccount('go0001', await hashPassword('Overseer1'));
+  await store.createAccount('sec001', await hashPassword('Secretary1'));
+  await store.createAccount('other1', await hashPassword('AnaLopez1'));
+  // records
+  await put('interestedPeople', 'hh_juan', { name: 'ROSA LIM', publisherPersonId: 'juan01', createdByPersonId: 'juan01', congregationId: 'congA', pipelineStage: 'RETURN_VISIT', gpsLat: 16.48, gpsLng: 121.15, gender: 'FEMALE', contact: '0917' });
+  await put('interestedPeople/hh_juan/visits', 'v1', { interestedPersonId: 'hh_juan', visitDate: 1, outcome: 'BUSY', createdByPersonId: 'juan01', publisherPersonId: 'juan01' });
+  await put('interestedPeople', 'hh_other', { name: 'BEN TAN', publisherPersonId: 'other1', createdByPersonId: 'other1', congregationId: 'congA', pipelineStage: 'SEARCHING' });
+  await put('interestedPeople', 'hh_unassigned', { name: 'X', publisherPersonId: '', congregationId: 'congA', pipelineStage: 'UNASSIGNED_HH' });
+  await put('interestedPeople', 'hh_congB', { name: 'Y', publisherPersonId: 'maria2', congregationId: 'congB', pipelineStage: 'SEARCHING' });
+  await put('savedLocations', 'sl_juan', { publisherPersonId: 'juan01', lat: 1, lng: 2, remarks: 'corner store' });
+  await put('savedLocations', 'sl_other', { publisherPersonId: 'other1', lat: 3, lng: 4, remarks: 'private' });
+  server = createApp(store, { authOptions: { secret: SECRET, limits: { login: { max: 1000 }, companion: { match: { max: 1000 }, request: { max: 1000 }, poll: { max: 1000 }, signup: { max: 1000 } } } } }).listen(0);
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+const call = (method, path, body, token) => fetch(`${base}${path}`, {
+  method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+});
+const post = (path, body, token) => call('POST', path, body, token);
+const getJ = async (path, token) => { const r = await call('GET', path, null, token); return { status: r.status, body: await r.json() }; };
+const login = async (id, password) => (await post('/v1/auth/login', { email: `${id}@gopreach.app`, password })).json();
+const device = { id: 'mct-device-1', name: 'Test Phone', type: 'phone', os: 'Android', appVersion: '1.1.0' };
+
+/** The whole link flow for [personId] (match → request → approval by [approver] → status). Returns the linked tokens. */
+async function link(names, approverToken, pick = () => true) {
+  const m = await (await post('/v1/public/companion/match', names)).json();
+  const cand = m.candidates.find(pick);
+  const r = await (await post('/v1/public/companion/link-request', { ref: cand.ref, device })).json();
+  const pending = await getJ('/v1/companion/link-requests', approverToken);
+  const mine = pending.body.requests.find((x) => x.id === r.requestId);
+  assert.ok(mine, 'the approver sees the request');
+  assert.equal((await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, approverToken)).status, 200);
+  const s = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
+  assert.equal(s.status, 'approved');
+  return { ...s, request: r };
+}
+
+test('names are normalized: case, spacing, accents, middle initial and suffix', () => {
+  const typed = nameParts({ firstName: '  JUAN ', middleName: 'Santos', lastName: 'dela  cruz' });
+  assert.ok(nameMatches(typed, { firstName: 'Juan', middleInitial: 'S', lastName: 'Dela Cruz' }));
+  assert.ok(nameMatches(typed, { firstName: 'Juan', lastName: 'DelaCruz' }), 'no middle initial on the record: still a match');
+  assert.ok(!nameMatches(typed, { firstName: 'Juan', middleInitial: 'P', lastName: 'Dela Cruz' }), 'a different middle initial is not');
+  assert.ok(nameMatches(nameParts({ firstName: 'Pedro', lastName: 'Reyes Jr.' }), { firstName: 'Pedro', lastName: 'Reyes', extensionName: 'Jr.' }));
+  assert.ok(!nameMatches(nameParts({ firstName: 'Pedro', lastName: 'Reyes Sr' }), { firstName: 'Pedro', lastName: 'Reyes', extensionName: 'Jr.' }));
+  assert.ok(nameMatches(nameParts({ firstName: 'José', lastName: 'Ñiño' }), { firstName: 'Jose', lastName: 'Nino' }));
+  assert.ok(!nameMatches(nameParts({ firstName: 'Juan', lastName: '' }), { firstName: 'Juan', lastName: 'Dela Cruz' }));
+});
+
+test('match never reveals a person id; identical names give one candidate per person; unknown and inactive give none', async () => {
+  const two = await (await post('/v1/public/companion/match', { firstName: 'maria', lastName: 'SANTOS' })).json();
+  assert.equal(two.candidates.length, 2);
+  assert.deepEqual(two.candidates.map((c) => c.congregation).sort(), ['Bayombong Congregation', 'Solano Congregation']);
+  assert.ok(two.candidates.every((c) => !JSON.stringify(c).includes('maria1') && !JSON.stringify(c).includes('maria2')));
+  assert.equal((await (await post('/v1/public/companion/match', { firstName: 'Nobody', lastName: 'Here' })).json()).candidates.length, 0);
+  assert.equal((await (await post('/v1/public/companion/match', { firstName: 'Inactive', lastName: 'Person' })).json()).candidates.length, 0);
+  assert.equal((await post('/v1/public/companion/link-request', { ref: 'forged', device })).status, 400);
+});
+
+test('a link request needs an authorized approver; the tokens come once; no password account is needed', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const other = await login('other1', 'AnaLopez1');
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Juan', lastName: 'Dela Cruz' })).json();
+  const r = await (await post('/v1/public/companion/link-request', { ref: m.candidates[0].ref, device })).json();
+  // a plain publisher of another group may not approve it, and never sees it
+  assert.ok(!(await getJ('/v1/companion/link-requests', other.accessToken)).body.requests.some((x) => x.id === r.requestId));
+  assert.equal((await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, other.accessToken)).status, 403);
+  // still pending: no tokens
+  const pending = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
+  assert.deepEqual(pending, { status: 'pending' });
+  assert.equal((await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: 'wrong' })).status, 404);
+  // the Secretary approves
+  assert.equal((await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, sec.accessToken)).status, 200);
+  const ok = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
+  assert.equal(ok.status, 'approved');
+  assert.equal(ok.personId, 'juan01');
+  assert.ok(ok.accessToken && ok.refreshToken);
+  const again = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
+  assert.ok(!again.accessToken, 'the tokens are issued only once');
+  // Juan has no account, yet the device renews its session through the companion refresh (and not through the password refresh)
+  assert.equal((await post('/v1/auth/refresh', { refreshToken: ok.refreshToken })).status, 401);
+});
+
+test('a denied request gives no tokens; the group overseer may approve for their own group', async () => {
+  const go = await login('go0001', 'Overseer1');
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Juan', lastName: 'Dela Cruz' })).json();
+  const r = await (await post('/v1/public/companion/link-request', { ref: m.candidates[0].ref, device })).json();
+  assert.equal((await post(`/v1/companion/link-requests/${r.requestId}/deny`, {}, go.accessToken)).status, 200);
+  assert.deepEqual(await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json(), { status: 'denied' });
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, go.accessToken);
+  assert.equal(linked.personId, 'juan01');
+});
+
+test('refresh works without an account, and stops when the device is revoked or the publisher is made inactive', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const r1 = await post('/v1/companion/refresh', { refreshToken: linked.refreshToken });
+  assert.equal(r1.status, 200);
+  const t1 = await r1.json();
+  assert.equal((await getJ('/v1/companion/me', t1.accessToken)).status, 200);
+  // revoke the device session (as GoPreach's device management does)
+  const s = await store.secGet('dsession', linked.sessionId);
+  await store.secPut('dsession', s.id, s.personId, { ...s.data, status: 'revoked' });
+  assert.equal((await getJ('/v1/companion/me', t1.accessToken)).status, 401, 'the access token is refused at once');
+  assert.equal((await post('/v1/companion/refresh', { refreshToken: t1.refreshToken })).status, 401);
+  // inactive publisher
+  const linked2 = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const p = await store.get('people', 'juan01');
+  await put('people', 'juan01', { ...p.data, accountStatus: 'SUSPENDED' });
+  const refused = await post('/v1/companion/refresh', { refreshToken: linked2.refreshToken });
+  await put('people', 'juan01', { ...p.data, accountStatus: 'ACTIVE' });
+  assert.equal(refused.status, 401);
+  assert.equal((await getJ('/v1/companion/me', linked2.accessToken)).status, 401, 'the refused refresh also ended the device session');
+});
+
+test('me: congregation, FS Group, roles, scope and no credentials', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const me = (await getJ('/v1/companion/me', linked.accessToken)).body;
+  assert.equal(me.personId, 'juan01');
+  assert.equal(me.congregation, 'Bayombong Congregation');
+  assert.equal(me.group, 'Group 1');
+  assert.deepEqual(me.roles, ['PUBLISHER:REGULAR_PUBLISHER']);
+  assert.equal(me.scope.kind, 'own');
+  assert.equal(me.hasCredentials, false);
+  assert.ok(me.validUntil > Date.now());
+});
+
+test('pull is strictly scoped: own records for a publisher, the group for its overseer, the congregation for the Secretary', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const go = await login('go0001', 'Overseer1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const ids = (b) => b.changes.map((c) => `${c.collection}:${c.id}`).sort();
+
+  const own = (await getJ('/v1/companion/pull?since=0', linked.accessToken)).body;
+  assert.deepEqual(ids(own), ['interestedPeople/hh_juan/visits:v1', 'interestedPeople:hh_juan', 'savedLocations:sl_juan']);
+
+  const group = (await getJ('/v1/companion/pull?since=0', go.accessToken)).body;
+  assert.ok(ids(group).includes('interestedPeople:hh_juan'), 'a member of the overseer\'s group');
+  assert.ok(!ids(group).includes('interestedPeople:hh_other'), 'another group');
+  assert.ok(!ids(group).includes('savedLocations:sl_juan'), 'saved locations are private');
+
+  const wide = (await getJ('/v1/companion/pull?since=0', sec.accessToken)).body;
+  assert.ok(ids(wide).includes('interestedPeople:hh_juan') && ids(wide).includes('interestedPeople:hh_other'));
+  assert.ok(!ids(wide).includes('interestedPeople:hh_congB'), 'never another congregation');
+  assert.ok(!ids(wide).includes('interestedPeople:hh_unassigned'), 'never an Unassigned House Holder');
+  assert.notEqual(own.scopeHash, wide.scopeHash);
+});
+
+test('visible: a transferred or deleted record is reported gone', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  await put('interestedPeople', 'hh_move', { name: 'MOVER', publisherPersonId: 'juan01', congregationId: 'congA', pipelineStage: 'SEARCHING' });
+  let v = await (await post('/v1/companion/visible', { ids: ['hh_juan', 'hh_move', 'hh_other'] }, linked.accessToken)).json();
+  assert.deepEqual(v.gone, ['hh_other']);
+  const m = await store.get('interestedPeople', 'hh_move');
+  await put('interestedPeople', 'hh_move', { ...m.data, publisherPersonId: 'other1' });
+  v = await (await post('/v1/companion/visible', { ids: ['hh_juan', 'hh_move'] }, linked.accessToken)).json();
+  assert.deepEqual(v.gone, ['hh_move']);
+});
+
+test('writes go through the existing push rules; opId replays never apply twice; companion fields survive a GoPreach save', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const visit = { interestedPersonId: 'hh_juan', visitDate: Date.UTC(2026, 10, 3), outcome: 'CALL_AGAIN', topicDiscussed: 'from MCT', createdByPersonId: 'juan01', publisherPersonId: 'juan01', visitedByNames: 'JUAN DELA CRUZ, ANA LOPEZ', companionOrigin: 'mct' };
+  const op = { collection: 'interestedPeople/hh_juan/visits', id: 'v_mct_1', op: 'set', data: visit, opId: 'op-0000000001' };
+  const first = await (await post('/v1/sync/push', { ops: [op] }, linked.accessToken)).json();
+  assert.equal(first.results[0].status, 'ok');
+  const v1 = (await store.get(op.collection, op.id)).version;
+  const replay = await (await post('/v1/sync/push', { ops: [op] }, linked.accessToken)).json();
+  assert.equal(replay.results[0].status, 'ok');
+  assert.equal(replay.results[0].replayed, true);
+  assert.equal((await store.get(op.collection, op.id)).version, v1, 'not written a second time');
+  // the GoPreach app saves the visit without the fields it does not know
+  const { visitedByNames, companionOrigin, ...gopreachCopy } = visit;
+  const g = await (await post('/v1/sync/push', { ops: [{ collection: op.collection, id: op.id, op: 'set', data: { ...gopreachCopy, topicDiscussed: 'edited in GoPreach' } }] }, linked.accessToken)).json();
+  assert.equal(g.results[0].status, 'ok');
+  const stored = (await store.get(op.collection, op.id)).data;
+  assert.equal(stored.topicDiscussed, 'edited in GoPreach');
+  assert.equal(stored.visitedByNames, 'JUAN DELA CRUZ, ANA LOPEZ');
+  // a stale write is a conflict, as before
+  const stale = await (await post('/v1/sync/push', { ops: [{ ...op, opId: 'op-0000000002', baseVersion: v1 - 1 }] }, linked.accessToken)).json();
+  assert.equal(stale.results[0].status, 'conflict');
+  // a record outside the caller's congregation is still denied
+  const denied = await (await post('/v1/sync/push', { ops: [{ collection: 'interestedPeople', id: 'hh_new_b', op: 'set', data: { name: 'Z', publisherPersonId: 'juan01', congregationId: 'congB', pipelineStage: 'SEARCHING' } }] }, linked.accessToken)).json();
+  assert.equal(denied.results[0].status, 'denied');
+});
+
+test('credentials created from the companion app work for the GoPreach sign-in, once, with a free username', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Pedro', lastName: 'Reyes Jr' }, sec.accessToken);
+  assert.equal(linked.personId, 'pedro1');
+  assert.equal((await post('/v1/companion/credentials', { username: 'x', password: 'abc' }, linked.accessToken)).status, 422);
+  await put('people', 'other1', { ...(await store.get('people', 'other1')).data, username: 'pedro.reyes' });
+  assert.equal((await post('/v1/companion/credentials', { username: 'Pedro.Reyes', password: 'GoodPass1' }, linked.accessToken)).status, 409, 'taken, ignoring case');
+  const made = await post('/v1/companion/credentials', { username: 'preyes', password: 'GoodPass1' }, linked.accessToken);
+  assert.equal(made.status, 201);
+  const lookup = await (await post('/v1/public/lookup-username', { username: 'preyes' })).json();
+  assert.equal(lookup.person.id, 'pedro1');
+  const signIn = await post('/v1/auth/login', { email: 'pedro1@gopreach.app', password: 'GoodPass1' });
+  assert.equal(signIn.status, 200, 'the new password signs in to GoPreach');
+  assert.equal((await post('/v1/companion/credentials', { username: 'another', password: 'GoodPass1' }, linked.accessToken)).status, 409, 'only once');
+  const me = (await getJ('/v1/companion/me', linked.accessToken)).body;
+  assert.equal(me.hasCredentials, true);
+  assert.equal(me.username, 'preyes');
+});
+
+test('CORS: only the Ministry Tracker web origin, only on the companion endpoints and push', async () => {
+  const pre = (path, origin) => fetch(`${base}${path}`, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization, content-type' } });
+  const ok = await pre('/v1/companion/pull', 'https://eph0714.github.io');
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://eph0714.github.io');
+  assert.equal((await pre('/v1/sync/push', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), 'https://eph0714.github.io');
+  assert.equal((await pre('/v1/companion/pull', 'https://evil.example')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await pre('/v1/auth/login', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the password sign-in stays same-origin');
+  assert.equal((await pre('/v1/sync/pull', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the congregation-wide pull is not offered');
+});
+
+test('a linked phone ends another Ministry Tracker session of the same publisher, never a GoPreach session or its own', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const a = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const b = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  assert.equal((await post(`/v1/companion/devices/${a.sessionId}/revoke`, {}, a.accessToken)).status, 404, 'not its own');
+  assert.equal((await post(`/v1/companion/devices/${b.sessionId}/revoke`, {}, a.accessToken)).status, 200);
+  assert.equal((await getJ('/v1/companion/me', b.accessToken)).status, 401, 'the other phone is signed out');
+  const goSession = (await login('go0001', 'Overseer1')).sessionId;
+  assert.equal((await post(`/v1/companion/devices/${goSession}/revoke`, {}, a.accessToken)).status, 404, 'someone else\'s session');
+  const list = await getJ('/v1/security/devices', a.accessToken);
+  assert.equal(list.status, 200, 'the device list works without a password account');
+});
+
+test('GoPreach sign-up: an officer approves, no tokens before the account exists, then the new username signs in normally, once', async () => {
+  const sec = (await login('sec001', 'Secretary1')).accessToken;
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Maria', lastName: 'Santos' })).json();
+  const cand = m.candidates.find((c) => c.congregation === 'Bayombong Congregation');
+  const r = await (await post('/v1/public/companion/link-request', { ref: cand.ref, device: { ...device, id: 'gp-phone' }, purpose: 'signup' })).json();
+  assert.ok(r.requestId);
+
+  // Not approved yet: no account can be made.
+  assert.equal((await post('/v1/public/companion/signup', { requestId: r.requestId, pollToken: r.pollToken, username: 'maria.s', password: 'Maria2026' })).status, 409);
+
+  const listed = (await getJ('/v1/companion/link-requests', sec)).body.requests.find((x) => x.id === r.requestId);
+  assert.equal(listed.purpose, 'signup');
+  assert.equal(listed.congregation, 'Bayombong Congregation');
+  assert.equal((await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, sec)).status, 200);
+  const types = (await store.secList('secevent', 'maria1', { limit: 50 })).map((e) => e.data.type);
+  assert.ok(types.includes('SIGNUP_APPROVED'), 'the approval is recorded as a sign-up');
+  assert.ok(!types.includes('COMPANION_LINK_APPROVED'), 'not as a Ministry Tracker link');
+
+  const s = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
+  assert.deepEqual(s, { status: 'approved', purpose: 'signup' }, 'no tokens for a sign-up');
+
+  // Wrong poll token, weak password and a taken username are refused without spending the approval.
+  assert.equal((await post('/v1/public/companion/signup', { requestId: r.requestId, pollToken: 'x'.repeat(43), username: 'maria.s', password: 'Maria2026' })).status, 404);
+  assert.equal((await post('/v1/public/companion/signup', { requestId: r.requestId, pollToken: r.pollToken, username: 'maria.s', password: 'short' })).status, 422);
+  await put('people', 'other1', { ...(await store.get('people', 'other1')).data, username: 'ana.lopez' });
+  assert.equal((await post('/v1/public/companion/signup', { requestId: r.requestId, pollToken: r.pollToken, username: 'Ana.Lopez', password: 'Maria2026' })).status, 409);
+
+  const ok = await post('/v1/public/companion/signup', { requestId: r.requestId, pollToken: r.pollToken, username: 'maria.s', password: 'Maria2026' });
+  assert.equal(ok.status, 201);
+  const body = await ok.json();
+  assert.equal(body.username, 'maria.s');
+  assert.equal(body.accessToken, undefined, 'sign-up never issues tokens itself');
+  assert.equal((await store.get('people', 'maria1')).data.username, 'maria.s');
+  assert.ok((await login('maria1', 'Maria2026')).accessToken, 'the new password signs in through the ordinary login');
+
+  // Spent: a second sign-up with the same request, or a new sign-up request for the same person, is refused.
+  assert.equal((await post('/v1/public/companion/signup', { requestId: r.requestId, pollToken: r.pollToken, username: 'maria.t', password: 'Maria2026' })).status, 404);
+  const again = await (await post('/v1/public/companion/match', { firstName: 'Maria', lastName: 'Santos' })).json();
+  const ref2 = again.candidates.find((c) => c.congregation === 'Bayombong Congregation').ref;
+  const r2 = await post('/v1/public/companion/link-request', { ref: ref2, device, purpose: 'signup' });
+  assert.equal(r2.status, 409);
+  assert.equal((await r2.json()).error, 'account-exists');
+});
+
+test('a Ministry Tracker request cannot set up a username, and a denied sign-up stays denied', async () => {
+  const sec = (await login('sec001', 'Secretary1')).accessToken;
+  await put('people', 'dino01', person('Dino', 'Diaz'));
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Dino', lastName: 'Diaz' })).json();
+  const companion = await (await post('/v1/public/companion/link-request', { ref: m.candidates[0].ref, device })).json();
+  await post(`/v1/companion/link-requests/${companion.requestId}/approve`, {}, sec);
+  const refused = await post('/v1/public/companion/signup', { requestId: companion.requestId, pollToken: companion.pollToken, username: 'dino.d', password: 'Dino2026' });
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).error, 'not-approved');
+
+  const m2 = await (await post('/v1/public/companion/match', { firstName: 'Dino', lastName: 'Diaz' })).json();
+  const signup = await (await post('/v1/public/companion/link-request', { ref: m2.candidates[0].ref, device, purpose: 'signup' })).json();
+  await post(`/v1/companion/link-requests/${signup.requestId}/deny`, {}, sec);
+  assert.equal((await (await post('/v1/public/companion/link-status', { requestId: signup.requestId, pollToken: signup.pollToken })).json()).status, 'denied');
+  assert.equal((await post('/v1/public/companion/signup', { requestId: signup.requestId, pollToken: signup.pollToken, username: 'dino.d', password: 'Dino2026' })).status, 409);
+  assert.equal(await store.getAccount('dino01'), null);
+});
+
+test('two polls arriving together after approval: exactly one device session', async () => {
+  const sec = (await login('sec001', 'Secretary1')).accessToken;
+  await put('people', 'race01', person('Rita', 'Ramos'));
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Rita', lastName: 'Ramos' })).json();
+  const r = await (await post('/v1/public/companion/link-request', { ref: m.candidates[0].ref, device })).json();
+  await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, sec);
+  const answers = await Promise.all(Array.from({ length: 5 }, () => post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken }).then((x) => x.json())));
+  assert.equal(answers.filter((a) => a.refreshToken).length, 1);
+  const sessions = (await store.secList('dsession', 'race01')).filter((s) => s.data.authMethod === 'companion-link');
+  assert.equal(sessions.length, 1);
+});
+
+test('an approval left unused for 7 days expires; old link requests and op results are cleaned up', async () => {
+  const { purgeCompanionDocs, LINK_REQUEST_MS, LINK_KEEP_MS, OP_RESULT_KEEP_MS } = await import('../src/companion.js');
+  const sec = (await login('sec001', 'Secretary1')).accessToken;
+  await put('people', 'late01', person('Lito', 'Lazaro'));
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Lito', lastName: 'Lazaro' })).json();
+  const r = await (await post('/v1/public/companion/link-request', { ref: m.candidates[0].ref, device })).json();
+  await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, sec);
+  const doc = await store.secGet('clink', r.requestId);
+  await store.secPut('clink', r.requestId, doc.personId, { ...doc.data, decidedAt: Date.now() - LINK_REQUEST_MS - 1000 });
+  const s = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
+  assert.equal(s.status, 'expired');
+  assert.equal(s.refreshToken, undefined);
+
+  await store.secPut('cop', 'old-op', 'late01', { status: 'ok' });
+  await store.secPut('cop', 'new-op', 'late01', { status: 'ok' });
+  const now = Date.now();
+  // "now" far enough ahead that only the documents older than each limit go.
+  const removed = await purgeCompanionDocs(store, now + Math.max(LINK_KEEP_MS, OP_RESULT_KEEP_MS) + 1000);
+  assert.ok(removed >= 3);
+  assert.equal(await store.secGet('clink', r.requestId), null);
+  assert.equal(await store.secGet('cop', 'old-op'), null);
+  assert.equal(await purgeCompanionDocs(store, now - 1000), 0, 'nothing recent is removed');
+});

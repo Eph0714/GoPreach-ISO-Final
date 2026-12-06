@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import { congregationOf, pickUsername } from './store.js';
+import { congregationOf, pickUsername, subcollectionPattern } from './store.js';
 import { MysqlCoData, attachCo } from './coStore.js';
 
 /** MySQL implementation of the store contract (see store.js). */
@@ -140,10 +140,14 @@ export class MysqlStore {
     return Number(row?.value ?? 0);
   }
 
-  async changesSince(seq, { collections = null, limit = 500 } = {}) {
+  /** [subcollections]: patterns like "interestedPeople/*\/visits" (see subcollectionPattern), matched in addition to [collections]. */
+  async changesSince(seq, { collections = null, subcollections = null, limit = 500 } = {}) {
     const params = [seq];
     let where = 'seq > ?';
-    if (collections?.length) { where += ` AND collection IN (${collections.map(() => '?').join(',')})`; params.push(...collections); }
+    const any = [];
+    if (collections?.length) { any.push(`collection IN (${collections.map(() => '?').join(',')})`); params.push(...collections); }
+    for (const p of subcollections ?? []) { any.push('collection REGEXP ?'); params.push(subcollectionPattern(p)); }
+    if (any.length) where += ` AND (${any.join(' OR ')})`;
     params.push(limit);
     const [rows] = await this.pool.query(
       `SELECT collection, doc_id, data, version, seq, deleted FROM documents WHERE ${where} ORDER BY seq ASC LIMIT ?`, params,
@@ -329,6 +333,8 @@ export class MysqlStore {
     return rows.map(MysqlStore.secRow);
   }
   async secDelete(kind, id) { await this.pool.query('DELETE FROM security_docs WHERE kind = ? AND doc_id = ?', [kind, id]); }
+  /** Housekeeping: removes the documents of [kind] not written since [before] (ms). */
+  async secPurgeKind(kind, before) { const [r] = await this.pool.query('DELETE FROM security_docs WHERE kind = ? AND updated_at < ?', [kind, before]); return r.affectedRows ?? 0; }
   async deleteRefreshTokensBySession(personId, sessionId) { await this.pool.query('DELETE FROM refresh_tokens WHERE person_id = ? AND session_id = ?', [personId, sessionId]); }
 
   async close() { await this.pool.end(); }

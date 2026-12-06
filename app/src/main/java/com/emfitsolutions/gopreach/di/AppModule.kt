@@ -156,6 +156,7 @@ import com.emfitsolutions.gopreach.ui.screens.announcements.CoAnnouncementsViewM
 import com.emfitsolutions.gopreach.ui.screens.announcements.ManageAnnouncementsViewModel
 import com.emfitsolutions.gopreach.ui.screens.auth.ForcedPasswordChangeViewModel
 import com.emfitsolutions.gopreach.ui.screens.auth.ForgotPasswordViewModel
+import com.emfitsolutions.gopreach.ui.screens.auth.AccountSetupViewModel
 import com.emfitsolutions.gopreach.ui.screens.backup.BackupRestoreViewModel
 import com.emfitsolutions.gopreach.ui.screens.bibletext.BibleTextRecordViewModel
 import com.emfitsolutions.gopreach.ui.screens.bibletext.BibleVerseTextViewModel
@@ -467,6 +468,7 @@ val appModule = module {
     singleOf(::OverpassStreetRepository)
 
     // ViewModels
+    viewModelOf(::AccountSetupViewModel)
     viewModelOf(::LogoViewModel)
     viewModelOf(::ManualSyncViewModel)
     viewModelOf(::MinistryTimerViewModel)

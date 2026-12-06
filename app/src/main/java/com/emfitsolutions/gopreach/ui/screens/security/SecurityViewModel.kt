@@ -33,6 +33,10 @@ val SecurityEventNames = mapOf(
     "ADMIN_REVOKED_A_SESSION" to "Session ended by this administrator",
     "DEVICE_APPROVAL_ON" to "Approve new devices turned on", "DEVICE_APPROVAL_OFF" to "Approve new devices turned off", "LOGIN_APPROVAL_REQUESTED" to "New device is waiting for approval",
     "LOGIN_APPROVAL_APPROVED" to "New device approved", "LOGIN_APPROVAL_REJECTED" to "New device rejected", "LOGIN_APPROVAL_USED" to "Approved device signed in", "APPROVAL_LIMITS_CHANGED" to "New-device request limits changed",
+    "COMPANION_LINK_REQUESTED" to "Ministry Tracker asked to link", "COMPANION_LINK_APPROVED" to "Ministry Tracker link approved", "COMPANION_LINK_DENIED" to "Ministry Tracker link denied",
+    "COMPANION_DEVICE_REVOKED" to "A Ministry Tracker phone was signed out", "COMPANION_CREDENTIALS_CREATED" to "Username created in Ministry Tracker",
+    "SIGNUP_REQUESTED" to "Asked to set up a username", "SIGNUP_APPROVED" to "Username set-up approved", "SIGNUP_DENIED" to "Username set-up denied",
+    "SIGNUP_COMPLETED" to "Username set up",
 )
 
 /** The kinds of activity the login history can be narrowed to (label to the event codes the server filters on). */
@@ -41,6 +45,8 @@ val SecurityHistoryKinds = listOf(
     "Two-factor" to listOf("TWO_FACTOR_SUCCESS", "TWO_FACTOR_FAILED", "TWO_FACTOR_ENABLED", "TWO_FACTOR_DISABLED", "RECOVERY_CODES_REGENERATED"),
     "Devices" to listOf("TRUSTED_DEVICE_ADDED", "TRUSTED_DEVICE_REMOVED", "DEVICE_LOGOUT", "LOG_OUT_OTHER_DEVICES", "LOG_OUT_ALL_DEVICES", "ADMIN_SESSION_REVOKED"),
     "Approval" to listOf("DEVICE_APPROVAL_ON", "DEVICE_APPROVAL_OFF", "LOGIN_APPROVAL_REQUESTED", "LOGIN_APPROVAL_APPROVED", "LOGIN_APPROVAL_REJECTED"),
+    "Ministry Tracker" to listOf("COMPANION_LINK_REQUESTED", "COMPANION_LINK_APPROVED", "COMPANION_LINK_DENIED", "COMPANION_DEVICE_REVOKED", "COMPANION_CREDENTIALS_CREATED"),
+    "Username set-up" to listOf("SIGNUP_REQUESTED", "SIGNUP_APPROVED", "SIGNUP_DENIED", "SIGNUP_COMPLETED"),
 )
 
 data class SecurityUiState(

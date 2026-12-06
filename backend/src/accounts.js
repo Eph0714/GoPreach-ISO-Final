@@ -10,6 +10,7 @@ import { audit } from './coAccess.js';
 import { mountLoginApproval } from './loginApproval.js';
 import { mountSecurity } from './security.js';
 import { mountQuickLogin } from './quickLogin.js';
+import { mountCompanion } from './companion.js';
 
 /**
  * GoPreach's own sign-in (replaces Firebase Auth). The app still signs in with "<personId>@<domain>" and a password.
@@ -92,6 +93,7 @@ export function mountAccounts(app, store, auth, { secret = config.authSecret, fi
   mountPasskeys(app, { store, auth, enabled, loginLimit, issue, startSession, refuseActive, passkeyConfig: limits.passkey ?? config.passkey });
 
   const quick = mountQuickLogin(app, { store, auth, enabled, sec, finishSignIn: (req, res, personId, method) => finishSignIn(req, res, personId, method), limits });
+  mountCompanion(app, { store, auth, enabled, sec, issue, secret, limits: limits.companion });
 
   async function checkPassword(personId, password) {
     const account = await store.getAccount(personId);

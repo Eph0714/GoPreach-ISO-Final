@@ -21,6 +21,10 @@ val localProperties = Properties().apply {
 }
 val tomtomApiKey: String = localProperties.getProperty("tomtomApiKey", "")
 val backendUrl: String = localProperties.getProperty("gopreach.backendUrl", "")
+// Device testing only: `./gradlew :app:assembleDebug -PgpTestCopy=http://127.0.0.1:18080` builds "GoPreach TEST", a separate app
+// (its own package, so the real GoPreach on the phone and its data are never touched) that talks to a test server on the PC
+// (`adb reverse tcp:18080 tcp:18080`). Without the property nothing changes, and release builds never use it.
+val testCopyUrl: String? = (project.findProperty("gpTestCopy") as String?)?.trim()?.takeIf { it.isNotEmpty() }
 
 // MapTiler's "Dark" basemap (Territory Assignment's Barangay Boundary map,
 // Night mode) â€” same per-developer-secret reasoning as the TomTom key above:
@@ -66,6 +70,8 @@ android {
         buildConfigField("String", "GOOGLE_MAPS_API_KEY", "\"$googleMapsApiKey\"")
         buildConfigField("String", "OFFLINE_MAP_URL", "\"$offlineMapUrl\"")
         buildConfigField("String", "ROUTING_URL", "\"$routingUrl\"")
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+        manifestPlaceholders["cleartext"] = "false"
     }
 
     // Release signing. A production build is signed with GoPreach's own release key, read from
@@ -115,6 +121,13 @@ android {
             // No applicationIdSuffix: debug and release share one package ID
             // (and one signing key) so installing either build updates the
             // existing app instead of adding a second copy on the phone.
+            // The one exception is the opt-in test copy (testCopyUrl above), which must NOT replace the real app.
+            if (testCopyUrl != null) {
+                applicationIdSuffix = ".testcopy"
+                buildConfigField("String", "BACKEND_URL", "\"$testCopyUrl\"")
+                manifestPlaceholders["appLabel"] = "GoPreach TEST"
+                manifestPlaceholders["cleartext"] = "true"
+            }
         }
     }
 

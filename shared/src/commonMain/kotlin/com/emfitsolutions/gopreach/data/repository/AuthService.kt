@@ -44,6 +44,36 @@ data class LoginRequestTicket(val requestId: String, val pollToken: String, val 
 
 enum class LoginRequestStatus { PENDING, APPROVED, DENIED, EXPIRED }
 
+// ---- Requests an officer approves: linking Ministry Coordinates Tracker, and a publisher setting up their GoPreach username ----
+
+/** What a link request is for: [COMPANION] links the Ministry Coordinates Tracker app; [SIGNUP] lets a publisher without a username set one up in GoPreach. */
+enum class LinkRequestPurpose { COMPANION, SIGNUP }
+
+/** A request this person may approve: their own (from Ministry Coordinates Tracker), or of a publisher whose sign-in they manage. */
+data class PendingLinkRequest(
+    val id: String, val personId: String, val name: String, val congregation: String?, val purpose: LinkRequestPurpose,
+    val device: String?, val requestedAtMillis: Long, val expiresAtMillis: Long, val self: Boolean,
+)
+
+/** A publisher record whose name matched what was typed on "Set up my account". [ref] is sealed by the server and expires; the person id is never shown. */
+data class SetupCandidate(val ref: String, val name: String, val congregation: String?)
+
+/** A sign-up request waiting for an officer. [pollToken] is a secret only this device holds; the ticket is kept so the wait survives closing the app. */
+data class SetupTicket(val requestId: String, val pollToken: String, val expiresAtMillis: Long, val name: String, val congregation: String?)
+
+enum class SetupStatus { PENDING, APPROVED, DENIED, EXPIRED }
+
+/** Why "Set up my account" could not go on. */
+sealed class SetupFailure(message: String) : Exception(message) {
+    class AccountExists : SetupFailure("You already have a username. Sign in with it, or tap Forgot password.")
+    class UsernameTaken : SetupFailure("That username is already taken. Choose another.")
+    class Invalid(message: String) : SetupFailure(message)
+    class NotApproved : SetupFailure("The request is not approved (or it was already used).")
+    class TooMany : SetupFailure("Too many requests. Try again later.")
+    class Network : SetupFailure("No connection. Check the internet and try again.")
+    class Other(message: String) : SetupFailure(message)
+}
+
 /** A sign-in attempt from another device, as the signed-in device is shown it. The IP is already shortened by the server. */
 data class PendingLoginRequest(val id: String, val device: String?, val ip: String?, val createdAtMillis: Long, val expiresAtMillis: Long)
 
@@ -85,6 +115,21 @@ interface AuthService {
     suspend fun verifyLoginEmailCode(ticket: LoginRequestTicket, code: String): LoginRequestStatus = throw AuthFailure.Other("Not available on this device.")
     suspend fun pendingLoginRequests(): List<PendingLoginRequest> = emptyList()
     suspend fun decideLoginRequest(id: String, approve: Boolean): Boolean = false
+
+    // ---- Link and sign-up requests an officer approves (see [PendingLinkRequest]) ----
+    suspend fun pendingLinkRequests(): List<PendingLinkRequest> = emptyList()
+    suspend fun decideLinkRequest(id: String, approve: Boolean): Boolean = false
+
+    // ---- "Set up my account" (no sign-in yet): find the publisher record, ask an officer, then choose a username and password ----
+    suspend fun setupFind(firstName: String, middleName: String, lastName: String, suffix: String): List<SetupCandidate> = throw SetupFailure.Other("Not available on this device.")
+    suspend fun setupRequest(candidate: SetupCandidate): SetupTicket = throw SetupFailure.Other("Not available on this device.")
+    suspend fun setupStatus(ticket: SetupTicket): SetupStatus = SetupStatus.EXPIRED
+    suspend fun setupCancel(ticket: SetupTicket) {}
+    /** Creates the username and password; the caller then signs in with them like anyone else. */
+    suspend fun setupCreate(ticket: SetupTicket, username: String, password: String): Unit = throw SetupFailure.Other("Not available on this device.")
+    /** The request this device is waiting on, if any (kept across app restarts). */
+    fun savedSetupTicket(): SetupTicket? = null
+    fun forgetSetupTicket() {}
 
     /** True once if this device was signed out because the account signed in on another device (the sign-in screen tells the person). */
     fun takeSessionEndedNotice(): Boolean = false

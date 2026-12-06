@@ -118,7 +118,8 @@ fun AccountManagementScreen(
     val resetRequests by remember(actingRole, currentPersonId) { viewModel.pendingResetRequests(actingRole, currentPersonId) }.collectAsStateWithLifecycle(initialValue = emptyList())
     // Asked of the server on opening and every half minute while this screen is open: a first sign-in or a changed password appears by itself.
     val passwordStatuses by viewModel.passwordStatuses.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { viewModel.refreshPasswordStatuses(); kotlinx.coroutines.delay(30_000) } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { viewModel.refreshPasswordStatuses(); viewModel.refreshLinkRequests(); kotlinx.coroutines.delay(30_000) } }
+    val linkRequests by viewModel.linkRequests.collectAsStateWithLifecycle()
     val congregations by viewModel.congregations.collectAsStateWithLifecycle()
 
     val type = selectedType
@@ -210,6 +211,30 @@ fun AccountManagementScreen(
                                     Text(java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.getDefault()).format(java.util.Date(r.request.requestedAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
                                 }
                                 androidx.compose.material3.OutlinedButton(onClick = { viewModel.resolveResetRequest(r.request) }) { Text("Mark as done") }
+                            }
+                        }
+                    }
+                }
+            }
+            // Ministry Coordinates Tracker links and username set-ups waiting for approval (the app also asks about them on any screen).
+            if (linkRequests.isNotEmpty()) {
+                androidx.compose.material3.Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "${linkRequests.size} request" + (if (linkRequests.size == 1) "" else "s") + " waiting for approval",
+                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        linkRequests.forEach { r ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(com.emfitsolutions.gopreach.ui.screens.security.linkRequestTitle(r) + " · " + r.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Text(com.emfitsolutions.gopreach.ui.screens.security.linkRequestText(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    androidx.compose.material3.Button(onClick = { viewModel.decideLinkRequest(r, true) { ok -> showToast(if (ok) "Approved" else "That request is no longer open") } }) { Text("Approve") }
+                                    androidx.compose.material3.OutlinedButton(onClick = { viewModel.decideLinkRequest(r, false) { ok -> showToast(if (ok) "Denied" else "That request is no longer open") } }) { Text("Deny") }
+                                }
                             }
                         }
                     }

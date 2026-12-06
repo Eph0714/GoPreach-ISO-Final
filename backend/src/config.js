@@ -22,6 +22,8 @@ export const config = {
   store: process.env.STORE ?? 'mysql',
   /** Signs the app's sign-in tokens. Required: without it the sign-in endpoints answer 503 and no request is accepted. */
   authSecret: process.env.AUTH_SECRET ?? '',
+  /** Web origins of the Ministry Coordinates Tracker PWA, allowed (CORS, bearer tokens only, no cookies) on the companion and push endpoints. Comma separated. */
+  companionOrigins: (process.env.COMPANION_WEB_ORIGINS ?? 'https://eph0714.github.io').split(',').map((x) => x.trim()).filter(Boolean),
   /** Firebase's password-hash settings (console → Authentication → Users → ⋮ → Password hash parameters), only for imported accounts. */
   firebaseHash: {
     signerKey: process.env.FIREBASE_HASH_SIGNER_KEY ?? '',

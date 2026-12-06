@@ -91,6 +91,19 @@ class AuthRepository(
     suspend fun pendingLoginRequests(): List<PendingLoginRequest> = runCatching { auth.pendingLoginRequests() }.getOrDefault(emptyList())
     suspend fun decideLoginRequest(id: String, approve: Boolean): Boolean = auth.decideLoginRequest(id, approve)
 
+    /** Ministry Coordinates Tracker links and GoPreach sign-ups this person may approve. Never throws (offline: none shown). */
+    suspend fun pendingLinkRequests(): List<PendingLinkRequest> = runCatching { auth.pendingLinkRequests() }.getOrDefault(emptyList())
+    suspend fun decideLinkRequest(id: String, approve: Boolean): Boolean = runCatching { auth.decideLinkRequest(id, approve) }.getOrDefault(false)
+
+    // "Set up my account": a publisher record without a username asks an officer, then chooses a username and password (then signs in normally).
+    suspend fun setupFind(firstName: String, middleName: String, lastName: String, suffix: String) = auth.setupFind(firstName, middleName, lastName, suffix)
+    suspend fun setupRequest(candidate: SetupCandidate) = auth.setupRequest(candidate)
+    suspend fun setupStatus(ticket: SetupTicket) = auth.setupStatus(ticket)
+    suspend fun setupCancel(ticket: SetupTicket) = auth.setupCancel(ticket)
+    suspend fun setupCreate(ticket: SetupTicket, username: String, password: String) = auth.setupCreate(ticket, username, password)
+    fun savedSetupTicket(): SetupTicket? = auth.savedSetupTicket()
+    fun forgetSetupTicket() = auth.forgetSetupTicket()
+
     suspend fun signIn(username: String, password: String, endOtherSession: Boolean = false, approval: LoginRequestTicket? = null): AuthResult {
         Log.d(TAG, "Login request started")
         return try {

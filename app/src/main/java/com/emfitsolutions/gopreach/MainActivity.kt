@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,16 @@ class MainActivity : AppCompatActivity() {
                 ThemePreference.SYSTEM -> isSystemInDarkTheme()
                 ThemePreference.LIGHT -> false
                 ThemePreference.DARK -> true
+            }
+            // The status- and navigation-bar icons follow GoPreach's own theme, not the phone's: with the
+            // phone in dark mode and GoPreach showing a light screen, the plain enableEdgeToEdge() above
+            // drew white icons on white top bars (seen on "Set Up My Account").
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(LIGHT_NAV_SCRIM, DARK_NAV_SCRIM) { darkTheme },
+                )
+                onDispose {}
             }
             // Dynamic (wallpaper-derived) color is deliberately off — spec §1 asks for
             // a clean, consistent look, which a fixed brand palette delivers more
@@ -208,3 +219,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
+/** The navigation-bar scrims androidx uses by default (light: 90% white, dark: 50% near-black), kept when the icon style follows the app theme. */
+private val LIGHT_NAV_SCRIM = android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DARK_NAV_SCRIM = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)

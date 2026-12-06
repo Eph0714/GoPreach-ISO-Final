@@ -287,10 +287,24 @@ fun GoPreachNavGraph(
     val homeRoute = if (session.isActivePublisherRole) Destinations.PUBLISHER_HOME else Destinations.ADMIN_HOME
     com.emfitsolutions.gopreach.ui.components.MotherFormHomeHost(navController, homeRoute) {
     NavHost(navController = navController, startDestination = Destinations.LOGIN) {
-        composable(Destinations.LOGIN) {
+        composable(Destinations.LOGIN) { entry ->
+            // The username "Set up my account" just created comes back here once, and the form is filled in with it.
+            val setupUsername by entry.savedStateHandle.getStateFlow<String?>("setupUsername", null).collectAsStateWithLifecycle()
             LoginScreen(
                 onForgotPasswordClick = { navController.navigate(Destinations.FORGOT_PASSWORD) },
                 onSignedIn = { /* routing handled reactively above */ },
+                onSetUpAccountClick = { navController.navigate(Destinations.ACCOUNT_SETUP) },
+                setupUsername = setupUsername,
+                onSetupUsernameUsed = { entry.savedStateHandle["setupUsername"] = null },
+            )
+        }
+        composable(Destinations.ACCOUNT_SETUP) {
+            com.emfitsolutions.gopreach.ui.screens.auth.AccountSetupScreen(
+                onBack = { navController.popBackStack() },
+                onDone = { username ->
+                    navController.previousBackStackEntry?.savedStateHandle?.set("setupUsername", username)
+                    navController.popBackStack()
+                },
             )
         }
         composable(Destinations.ABOUT) {

@@ -103,9 +103,17 @@ private val FieldShape = RoundedCornerShape(14.dp)
 fun LoginScreen(
     onForgotPasswordClick: () -> Unit,
     onSignedIn: (requiresPasswordChange: Boolean) -> Unit,
+    /** "First time? Set up my account" (a publisher record without a username). */
+    onSetUpAccountClick: () -> Unit = {},
+    /** The username "Set up my account" just created: filled in once, then [onSetupUsernameUsed]. */
+    setupUsername: String? = null,
+    onSetupUsernameUsed: () -> Unit = {},
     viewModel: LoginViewModel = koinViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(setupUsername) {
+        if (setupUsername != null) { viewModel.onAccountSetUp(setupUsername); onSetupUsernameUsed() }
+    }
     var passwordVisible by remember { mutableStateOf(false) }
     val activity = LocalContext.current as FragmentActivity
 
@@ -283,6 +291,9 @@ fun LoginScreen(
                         Text("Login with Pattern")
                     }
 
+                    TextButton(onClick = onSetUpAccountClick, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("First time? Set up my account", color = pal.primary)
+                    }
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = pal.primary, modifier = Modifier.size(20.dp))
                         Text("  Your data is secure and encrypted", style = MaterialTheme.typography.bodySmall, color = pal.muted)

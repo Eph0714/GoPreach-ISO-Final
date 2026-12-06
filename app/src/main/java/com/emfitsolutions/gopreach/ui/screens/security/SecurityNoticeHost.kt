@@ -15,6 +15,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.emfitsolutions.gopreach.data.repository.AuthRepository
+import com.emfitsolutions.gopreach.data.repository.LinkRequestPurpose
+import com.emfitsolutions.gopreach.data.repository.PendingLinkRequest
 import com.emfitsolutions.gopreach.data.repository.PendingLoginRequest
 import com.emfitsolutions.gopreach.data.repository.SecurityEvent
 import com.emfitsolutions.gopreach.data.repository.SecurityService
@@ -57,6 +59,23 @@ class SecurityNoticeViewModel(private val security: SecurityService, userSession
         viewModelScope.launch { runCatching { authRepository.decideLoginRequest(request.id, approve) } }
     }
 
+    // ---- Requests an officer (or the publisher) approves: linking Ministry Coordinates Tracker, and a publisher setting up a GoPreach username ----
+    private val _linkRequests = MutableStateFlow<List<PendingLinkRequest>>(emptyList())
+    val linkRequests: StateFlow<List<PendingLinkRequest>> = _linkRequests.asStateFlow()
+    /** Answered, or put off with "Later": not asked again while the app runs (Account Management still lists the ones put off). */
+    private val linkSkipped = mutableSetOf<String>()
+
+    suspend fun refreshLinkRequests() {
+        val now = System.currentTimeMillis()
+        _linkRequests.value = authRepository.pendingLinkRequests().filter { it.expiresAtMillis > now && it.id !in linkSkipped }.sortedBy { it.requestedAtMillis }
+    }
+
+    fun decideLink(request: PendingLinkRequest, approve: Boolean?) {
+        linkSkipped += request.id
+        _linkRequests.value = _linkRequests.value.filter { it.id != request.id }
+        if (approve != null) viewModelScope.launch { authRepository.decideLinkRequest(request.id, approve) }
+    }
+
     /** Cheap: a session another device logged out answers 401 and the app signs itself out by itself. */
     suspend fun checkSession() = security.checkSession()
 
@@ -73,6 +92,8 @@ class SecurityNoticeViewModel(private val security: SecurityService, userSession
     fun clearAll() {
         _notices.value = emptyList()
         _requests.value = emptyList()
+        _linkRequests.value = emptyList()
+        linkSkipped.clear()
     }
 
     fun dismiss() {
@@ -111,6 +132,16 @@ fun SecurityNoticeHost(onReview: () -> Unit = { SecurityNav.open?.invoke() }, vi
             delay(8_000)
         }
     }
+    // Link and sign-up requests wait days, not minutes: once a minute is enough.
+    LaunchedEffect(signedIn) {
+        if (!signedIn) return@LaunchedEffect
+        delay(5_000)
+        while (true) {
+            runCatching { viewModel.refreshLinkRequests() }
+            delay(60_000)
+        }
+    }
+    val linkRequests by viewModel.linkRequests.collectAsStateWithLifecycle()
     LaunchedEffect(signedIn) { if (!signedIn) viewModel.clearAll() }
     if (!signedIn) return
     requests.firstOrNull()?.let { r ->
@@ -130,6 +161,10 @@ fun SecurityNoticeHost(onReview: () -> Unit = { SecurityNav.open?.invoke() }, vi
         )
         return
     }
+    linkRequests.firstOrNull()?.let { r ->
+        LinkRequestDialog(r, onDecide = { approve -> viewModel.decideLink(r, approve) })
+        return
+    }
     if (notices.isEmpty()) return
     AlertDialog(
         onDismissRequest = viewModel::dismiss,
@@ -147,5 +182,47 @@ fun SecurityNoticeHost(onReview: () -> Unit = { SecurityNav.open?.invoke() }, vi
         },
         confirmButton = { TextButton(onClick = { viewModel.dismiss(); onReview() }) { Text("Review devices") } },
         dismissButton = { ActionButton(ActionKind.Cancel, onClick = viewModel::dismiss, label = "Dismiss") },
+    )
+}
+
+/** The words for one link or sign-up request, shared by the prompt and Account Management. */
+fun linkRequestTitle(r: PendingLinkRequest): String = when {
+    r.purpose == LinkRequestPurpose.SIGNUP -> "Username set-up request"
+    r.self -> "Link Ministry Coordinates Tracker?"
+    else -> "Ministry Tracker link request"
+}
+
+fun linkRequestText(r: PendingLinkRequest): String {
+    val who = r.name + (r.congregation?.let { " ($it)" } ?: "")
+    val on = r.device?.let { " on \"$it\"" } ?: ""
+    return when {
+        r.purpose == LinkRequestPurpose.SIGNUP ->
+            "$who has no GoPreach username yet and asked to set one up$on. Approve only if you have confirmed it is really them (ask them in person or by phone). After approval they choose their own username and password."
+        r.self ->
+            "A phone asked to link the Ministry Coordinates Tracker app to your publisher record$on. Approve only if it is your own phone."
+        else ->
+            "$who asked to link the Ministry Coordinates Tracker app$on. Approve only if you have confirmed it is really them (ask them in person or by phone). Once linked, the app keeps their householder records in step with GoPreach."
+    }
+}
+
+@Composable
+private fun LinkRequestDialog(r: PendingLinkRequest, onDecide: (Boolean?) -> Unit) {
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text(linkRequestTitle(r)) },
+        text = {
+            Column {
+                Text(linkRequestText(r), modifier = Modifier.padding(bottom = 8.dp))
+                Text("Requested: ${whenText(r.requestedAtMillis)}")
+                Text("If you do not know about this request, deny it.", modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onDecide(true) }) { Text("Approve") } },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row {
+                TextButton(onClick = { onDecide(null) }) { Text("Later") }
+                TextButton(onClick = { onDecide(false) }) { Text("Deny") }
+            }
+        },
     )
 }

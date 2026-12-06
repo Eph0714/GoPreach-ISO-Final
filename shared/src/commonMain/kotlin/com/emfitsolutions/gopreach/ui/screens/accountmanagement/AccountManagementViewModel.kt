@@ -105,6 +105,26 @@ class AccountManagementViewModel(
 
     fun refreshPasswordStatuses() { viewModelScope.launch { accountStatusRepository.refresh() } }
 
+    /** Ministry Coordinates Tracker links and GoPreach username set-ups waiting for this person's approval (the server decides who may approve). */
+    private val _linkRequests = kotlinx.coroutines.flow.MutableStateFlow<List<com.emfitsolutions.gopreach.data.repository.PendingLinkRequest>>(emptyList())
+    val linkRequests: StateFlow<List<com.emfitsolutions.gopreach.data.repository.PendingLinkRequest>> = _linkRequests
+
+    fun refreshLinkRequests() {
+        viewModelScope.launch {
+            val now = com.emfitsolutions.gopreach.platform.nowMillis()
+            _linkRequests.value = authRepository.pendingLinkRequests().filter { it.expiresAtMillis > now }.sortedBy { it.requestedAtMillis }
+        }
+    }
+
+    /** Approves or denies; [onResult] gets false when the request was no longer open (someone else decided it, or it expired). */
+    fun decideLinkRequest(request: com.emfitsolutions.gopreach.data.repository.PendingLinkRequest, approve: Boolean, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = authRepository.decideLinkRequest(request.id, approve)
+            _linkRequests.value = _linkRequests.value.filter { it.id != request.id }
+            onResult(ok)
+        }
+    }
+
     /** Super-Admin's own Congregation Selector (spec §1) — the dropdown's
      * data source, same pattern as [com.emfitsolutions.gopreach.ui.screens.admins.ManageAdminsViewModel.congregations]. */
     val congregations: StateFlow<List<Congregation>> = congregationRepository.observeAll()
