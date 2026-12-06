@@ -2,7 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { rateLimit } from './rateLimit.js';
 import { loadActor, isWide, isSlotHolder, CONGREGATION_WIDE_ROLES } from './policy/index.js';
 import { loadGrant, canManageCredentials } from './policy/rules.js';
-import { hashPassword } from './passwords.js';
+import { hashPassword, verifyPassword } from './passwords.js';
+import { config } from './config.js';
 import { seal, unseal } from './security.js';
 import { audit } from './coAccess.js';
 import { groupMembersOf } from './ministryScope.js';
@@ -56,11 +57,17 @@ export async function purgeCompanionDocs(store, now = Date.now()) {
 /** Why a new username / password cannot be used, or null. The same rules in MCT and on GoPreach's sign-up. */
 function credentialProblem(username, password) {
   if (!USERNAME_RE.test(username)) return { error: 'bad-username', message: 'A username has 3 to 40 letters, numbers, dots, dashes or underscores' };
+  return passwordProblem(password);
+}
+function passwordProblem(password) {
   if (typeof password !== 'string' || password.length < 8 || password.length > 200 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     return { error: 'weak-password', message: 'Use at least 8 characters with a letter and a number' };
   }
   return null;
 }
+/** Wrong username / password checks from Ministry Tracker's Security Login before the checks pause for that person. */
+export const CRED_MAX_FAILS = 5;
+export const CRED_FAIL_WINDOW_MS = 15 * 60_000;
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,40}$/;
 const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
@@ -125,12 +132,13 @@ export async function companionScope(store, get, actor) {
 
 const VISITS_RE = /^interestedPeople\/([^/]+)\/visits$/;
 
-export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, limits = {} }) {
+export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, quick = null, limits = {} }) {
   const matchLimit = rateLimit({ windowMs: 10 * 60_000, max: 20, ...limits.match });
   const requestLimit = rateLimit({ windowMs: 60 * 60_000, max: 10, ...limits.request });
   const pollLimit = rateLimit({ windowMs: 60_000, max: 60, ...limits.poll });
   const refreshLimit = rateLimit({ windowMs: 10 * 60_000, max: 600, ...limits.refresh });
   const signupLimit = rateLimit({ windowMs: 10 * 60_000, max: 10, ...limits.signup });
+  const credLimit = rateLimit({ windowMs: 10 * 60_000, max: 30, ...limits.credentials });
   // Requests being redeemed right now. The store has no compare-and-set, so two polls arriving together could both read "approved": the first one takes the id here
   // (synchronously, no await between the check and the add) and the other answers "pending". One Node process serves the API (Hostinger), so this is enough.
   const redeeming = new Set();
@@ -303,11 +311,26 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       const groupId = actor.groupId ?? (await list('roleAssignments', actor.congregationId ?? '')).map((r) => r.data ?? {}).find((a) => a.personId === req.personId && a.status === 'ACTIVE' && a.groupId)?.groupId ?? null;
       const group = groupId ? await get('groups', groupId) : null;
       const p = person.data;
+      // Group House Holder Record: an Overseer, Servant or Assistant of the FS Group gets the group's publishers (names only, the people whose records the
+      // scoped pull already sends), so the module can count the publishers who have no records yet. Nobody else gets the list.
+      let groupRole = null;
+      let groupMembers = null;
+      if (scope.kind === 'group' && group && !group.deleted) {
+        const g = group.data;
+        groupRole = [['OVERSEER', g.overseerPersonId], ['SERVANT', g.servantPersonId], ['ASSISTANT', g.assistantPersonId]].find(([, id]) => id === req.personId)?.[0] ?? null;
+        groupMembers = [];
+        for (const id of scope.members) {
+          const m = await get('people', id);
+          if (!m || m.deleted) continue;
+          const d = m.data;
+          groupMembers.push({ personId: id, name: displayName(d), firstName: d.firstName ?? '', middleInitial: d.middleInitial ?? null, lastName: d.lastName ?? '', extensionName: d.extensionName ?? null });
+        }
+      }
       res.json({
         personId: req.personId,
         name: displayName(p), firstName: p.firstName ?? '', middleInitial: p.middleInitial ?? null, lastName: p.lastName ?? '', extensionName: p.extensionName ?? null,
         congregationId: actor.congregationId, congregation: await congregationName(actor.congregationId),
-        groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null,
+        groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null, groupRole, groupMembers,
         activeRole: actor.adminRole, roles, wideRoles: actor.assignedWideRoles.filter((r) => CONGREGATION_WIDE_ROLES.includes(r)), circuitOverseer: grant.has,
         scope: { kind: scope.kind, hash: scope.hash },
         hasCredentials: !!(await store.getAccount(req.personId)), username: p.username || null,
@@ -349,6 +372,26 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       }
       res.json({ changes, cursor: page.length ? page[page.length - 1].seq : since, hasMore, scopeHash: scope.hash, publishers });
     } catch (e) { fail(res, e, 'pull'); }
+  });
+
+  // Group House Holder Record: the phone reports each consolidated report it made (the audit trail of report generation and export). Only counts and the
+  // scope are kept, never householder content; only an FS Group officer may write a group one, and only about their own group.
+  app.post('/v1/companion/report-log', enabled, auth, async (req, res) => {
+    const b = req.body ?? {};
+    const n = (v) => (Number.isInteger(v) && v >= 0 && v < 1e6 ? v : 0);
+    try {
+      const actor = await loadActor(req.personId, get, list);
+      if (!actor.known) return res.status(403).json({ error: 'Not allowed' });
+      // A publisher's report of their own records (kind "personal"): anyone linked may note their own export, about themselves only.
+      const personal = b.kind === 'personal';
+      const scope = personal ? null : await companionScope(store, get, actor);
+      if (!personal && scope.kind !== 'group') return res.status(403).json({ error: 'Not allowed' });
+      const what = `${str(b.action, 20) || 'export'} ${str(b.scope, 60) || 'report'}, ${str(b.content, 60) || ''} (${str(b.format, 10) || 'pdf'}): ` +
+        `${n(b.publishers)} publishers, ${n(b.householders)} householders, ${n(b.visits)} visits${b.offline ? ', from records on the phone' : ''}`;
+      if (personal) await audit(store, req.personId, 'REPORT_EXPORTED', 'Person', req.personId, `Ministry Tracker: ${what}`);
+      else await audit(store, req.personId, 'GROUP_REPORT_EXPORTED', 'Group', scope.groupId ?? '', `Ministry Tracker: ${what}`);
+      res.json({ ok: true });
+    } catch (e) { fail(res, e, 'report log'); }
   });
 
   app.post('/v1/companion/visible', enabled, auth, async (req, res) => {
@@ -411,6 +454,91 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       // The password was just typed: the new tokens count as a recent sign-in (needed to add a recovery e-mail next).
       res.status(201).json({ ok: true, username, ...(await issue(req.personId, Date.now(), req.sessionId)) });
     } catch (e) { fail(res, e, 'credentials'); }
+  });
+
+  // ---- Security Login: Ministry Tracker's optional app lock with the publisher's own GoPreach username and password ------------------------------------------------
+  // The linked app proves the person knows them (never the password back, and a wrong guess never says which part was wrong). A few wrong tries in a row pause
+  // the checks for that person; the global sign-in limits are untouched.
+  const credFails = new Map(); // personId -> recent wrong tries
+  const credRecent = (id) => (credFails.get(id) ?? []).filter((t) => Date.now() - t < CRED_FAIL_WINDOW_MS);
+  async function checkOwnCredentials(personId, username, password) {
+    if (credRecent(personId).length >= CRED_MAX_FAILS) return { status: 429, body: { error: 'too-many-requests' } };
+    const person = await get('people', personId);
+    if (!personOk(person)) return { status: 403, body: { error: 'account-inactive' } };
+    const account = await store.getAccount(personId);
+    if (!account) return { status: 404, body: { error: 'no-credentials' } };
+    const typed = typeof username === 'string' ? username.trim().toLowerCase() : '';
+    const sameName = typed !== '' && String(person.data.username ?? '').toLowerCase() === typed;
+    let ok = false;
+    if (!account.disabled && typeof password === 'string' && password.length > 0 && password.length <= 200) {
+      ({ ok } = await verifyPassword(password, account.pwHash, config.firebaseHash));
+      // A phone keyboard often adds a space after the last character, as on the sign-in.
+      if (!ok && password.trim() !== password && password.trim()) ({ ok } = await verifyPassword(password.trim(), account.pwHash, config.firebaseHash));
+    }
+    if (!sameName || !ok) {
+      credFails.set(personId, [...credRecent(personId), Date.now()]);
+      await sec.event(personId, 'COMPANION_CREDENTIALS_FAILED', { result: 'failure' });
+      return { status: 401, body: { error: 'invalid-credentials' } };
+    }
+    credFails.delete(personId);
+    return null;
+  }
+
+  /** Use Existing Credentials: the typed username and password are the account's. Fresh tokens (a recent sign-in) for what follows. */
+  app.post('/v1/companion/credentials/verify', enabled, credLimit, auth, async (req, res) => {
+    try {
+      const refused = await checkOwnCredentials(req.personId, req.body?.username, req.body?.password);
+      if (refused) return res.status(refused.status).json(refused.body);
+      await sec.event(req.personId, 'COMPANION_CREDENTIALS_VERIFIED', { sessionId: req.sessionId, meta: { use: 'security-login' } });
+      const person = await get('people', req.personId);
+      res.json({ ok: true, username: person.data.username ?? null, ...(await issue(req.personId, Date.now(), req.sessionId)) });
+    } catch (e) { fail(res, e, 'credentials verify'); }
+  });
+
+  /**
+   * Update Credentials: the current username and password first, then a new username, a new password or both. Valid in both apps at once. A new password ends
+   * every other session (as GoPreach's own password change does) and the PINs / patterns made with the old one; this device gets fresh tokens.
+   */
+  app.post('/v1/companion/credentials/update', enabled, credLimit, auth, async (req, res) => {
+    const b = req.body ?? {};
+    const wantsName = typeof b.newUsername === 'string' && b.newUsername.trim() !== '';
+    const wantsPassword = typeof b.newPassword === 'string' && b.newPassword !== '';
+    if (!wantsName && !wantsPassword) return res.status(400).json({ error: 'nothing-to-change' });
+    const newUsername = wantsName ? str(b.newUsername, 41) : null;
+    if (wantsName && !USERNAME_RE.test(newUsername)) return res.status(422).json({ error: 'bad-username', message: 'A username has 3 to 40 letters, numbers, dots, dashes or underscores' });
+    if (wantsPassword) {
+      const weak = passwordProblem(b.newPassword);
+      if (weak) return res.status(422).json(weak);
+    }
+    try {
+      const refused = await checkOwnCredentials(req.personId, b.username, b.password);
+      if (refused) return res.status(refused.status).json(refused.body);
+      const outcome = await store.transaction(async (tx) => {
+        const person = await tx.get('people', req.personId);
+        if (!personOk(person)) return { status: 403, body: { error: 'account-inactive' } };
+        const nameChanged = wantsName && newUsername !== person.data.username;
+        if (nameChanged) {
+          const taken = (await tx.list('people')).some((r) => r.id !== req.personId && String(r.data.username ?? '').toLowerCase() === newUsername.toLowerCase());
+          if (taken) return { status: 409, body: { error: 'username-taken' } };
+        }
+        if (nameChanged || (wantsPassword && person.data.temporaryPassword != null)) {
+          await tx.put('people', req.personId, { ...person.data, ...(nameChanged ? { username: newUsername } : {}), ...(wantsPassword ? { temporaryPassword: null } : {}) }, req.personId);
+        }
+        return { nameChanged, username: nameChanged ? newUsername : person.data.username };
+      });
+      if (outcome.status) return res.status(outcome.status).json(outcome.body);
+      if (wantsPassword) {
+        await store.setPassword(req.personId, await hashPassword(b.newPassword));
+        await store.notePasswordChanged?.(req.personId);
+        await store.deleteRefreshTokens(req.personId); // every other signed-in phone must sign in again
+        await quick?.revokeAll(req.personId);
+        await sec.onPasswordChanged(req.personId, req.sessionId);
+      }
+      const what = [outcome.nameChanged && `username changed to "${outcome.username}"`, wantsPassword && 'password changed'].filter(Boolean).join(', ') || 'no change';
+      await sec.event(req.personId, 'COMPANION_CREDENTIALS_UPDATED', { sessionId: req.sessionId, notify: true, meta: { usernameChanged: outcome.nameChanged, passwordChanged: wantsPassword } });
+      await audit(store, req.personId, 'CREDENTIALS_UPDATED_FROM_COMPANION', 'Person', req.personId, `${what} from Ministry Coordinates Tracker`);
+      res.json({ ok: true, username: outcome.username, usernameChanged: outcome.nameChanged, passwordChanged: wantsPassword, ...(await issue(req.personId, Date.now(), req.sessionId)) });
+    } catch (e) { fail(res, e, 'credentials update'); }
   });
 
   // GoPreach sign-up: an approved "signup" request becomes a username and password, once. Nothing is issued: the app then signs in with them like anyone else

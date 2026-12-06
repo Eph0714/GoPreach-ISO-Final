@@ -93,7 +93,7 @@ export function mountAccounts(app, store, auth, { secret = config.authSecret, fi
   mountPasskeys(app, { store, auth, enabled, loginLimit, issue, startSession, refuseActive, passkeyConfig: limits.passkey ?? config.passkey });
 
   const quick = mountQuickLogin(app, { store, auth, enabled, sec, finishSignIn: (req, res, personId, method) => finishSignIn(req, res, personId, method), limits });
-  mountCompanion(app, { store, auth, enabled, sec, issue, secret, limits: limits.companion });
+  mountCompanion(app, { store, auth, enabled, sec, issue, secret, quick, limits: limits.companion });
 
   async function checkPassword(personId, password) {
     const account = await store.getAccount(personId);

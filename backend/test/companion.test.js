@@ -156,6 +156,43 @@ test('me: congregation, FS Group, roles, scope and no credentials', async () => 
   assert.equal(me.scope.kind, 'own');
   assert.equal(me.hasCredentials, false);
   assert.ok(me.validUntil > Date.now());
+  assert.equal(me.groupMembers, null, 'a publisher gets no member list');
+  assert.equal(me.groupRole, null);
+});
+
+test('me: an FS Group Overseer gets the role and the group\'s publishers (Group House Holder Record); a congregation-wide role does not', async () => {
+  const go = await login('go0001', 'Overseer1');
+  const me = (await getJ('/v1/companion/me', go.accessToken)).body;
+  assert.equal(me.scope.kind, 'group');
+  assert.equal(me.groupRole, 'OVERSEER');
+  assert.deepEqual(me.groupMembers.map((m) => m.personId).sort(), ['go0001', 'juan01']);
+  const juan = me.groupMembers.find((m) => m.personId === 'juan01');
+  assert.deepEqual([juan.firstName, juan.middleInitial, juan.lastName], ['Juan', 'S', 'Dela Cruz']);
+  assert.ok(!me.groupMembers.some((m) => m.personId === 'other1'), 'never a publisher of another group');
+  const sec = await login('sec001', 'Secretary1');
+  const wide = (await getJ('/v1/companion/me', sec.accessToken)).body;
+  assert.equal(wide.scope.kind, 'congregation');
+  assert.equal(wide.groupMembers, null);
+});
+
+test('report-log: a group officer\'s consolidated report is audited (counts only); nobody else may write one', async () => {
+  const go = await login('go0001', 'Overseer1');
+  const body = { action: 'export', scope: 'Entire Field Service Group', content: 'Include Complete Visit History', format: 'pdf', publishers: 2, householders: 1, visits: 1, offline: true };
+  assert.equal((await post('/v1/companion/report-log', body, go.accessToken)).status, 200);
+  const rows = (await store.list('auditLog')).map((r) => r.data).filter((d) => d.action === 'GROUP_REPORT_EXPORTED');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].actorPersonId, 'go0001');
+  assert.equal(rows[0].targetId, 'g1');
+  assert.match(rows[0].details, /Entire Field Service Group.*2 publishers, 1 householders, 1 visits, from records on the phone/);
+  const sec = await login('sec001', 'Secretary1');
+  assert.equal((await post('/v1/companion/report-log', body, sec.accessToken)).status, 403, 'a congregation-wide role has no group report');
+  assert.equal((await post('/v1/companion/report-log', body)).status, 401);
+  // Anyone linked may note an export of their own records, about themselves only.
+  assert.equal((await post('/v1/companion/report-log', { ...body, kind: 'personal', scope: 'all', publishers: 1 }, sec.accessToken)).status, 200);
+  const own = (await store.list('auditLog')).map((r) => r.data).filter((d) => d.action === 'REPORT_EXPORTED');
+  assert.equal(own.length, 1);
+  assert.equal(own[0].actorPersonId, 'sec001');
+  assert.equal(own[0].targetId, 'sec001');
 });
 
 test('pull is strictly scoped: own records for a publisher, the group for its overseer, the congregation for the Secretary', async () => {
@@ -357,4 +394,59 @@ test('an approval left unused for 7 days expires; old link requests and op resul
   assert.equal(await store.secGet('clink', r.requestId), null);
   assert.equal(await store.secGet('cop', 'old-op'), null);
   assert.equal(await purgeCompanionDocs(store, now - 1000), 0, 'nothing recent is removed');
+});
+
+test('Security Login: the linked app checks the GoPreach username and password, then updates them for both apps; wrong tries pause', async () => {
+  await put('people', 'cred01', person('Carla', 'Credo', { username: 'carla.credo' }));
+  await put('roleAssignments', 'ra_cred01', { personId: 'cred01', congregationId: 'congA', roleType: 'PUBLISHER:REGULAR_PUBLISHER', status: 'ACTIVE', groupId: 'g2' });
+  await store.createAccount('cred01', await hashPassword('CarlaPass1'));
+  await put('people', 'taken1', person('Tom', 'Taken', { username: 'taken.name' }));
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Carla', lastName: 'Credo' }, sec.accessToken);
+  assert.equal(linked.personId, 'cred01');
+  const me0 = (await getJ('/v1/companion/me', linked.accessToken)).body;
+  assert.equal(me0.hasCredentials, true);
+  assert.equal(me0.username, 'carla.credo');
+
+  // Use Existing Credentials: both parts must be right, and a refusal never says which part was wrong.
+  const wrongPw = await post('/v1/companion/credentials/verify', { username: 'carla.credo', password: 'nope' }, linked.accessToken);
+  assert.equal(wrongPw.status, 401);
+  assert.equal((await wrongPw.json()).error, 'invalid-credentials');
+  assert.equal((await post('/v1/companion/credentials/verify', { username: 'someone', password: 'CarlaPass1' }, linked.accessToken)).status, 401);
+  const ok = await post('/v1/companion/credentials/verify', { username: ' Carla.Credo ', password: 'CarlaPass1 ' }, linked.accessToken);
+  assert.equal(ok.status, 200);
+  const okBody = await ok.json();
+  assert.equal(okBody.username, 'carla.credo');
+  assert.ok(okBody.accessToken && okBody.refreshToken);
+  assert.equal(JSON.stringify(okBody).includes('CarlaPass1'), false, 'the password is never sent back');
+
+  // Update Credentials: something to change, good values, the current ones first.
+  let token = okBody.accessToken;
+  assert.equal((await post('/v1/companion/credentials/update', { username: 'carla.credo', password: 'CarlaPass1' }, token)).status, 400);
+  assert.equal((await post('/v1/companion/credentials/update', { username: 'carla.credo', password: 'CarlaPass1', newPassword: 'short' }, token)).status, 422);
+  assert.equal((await post('/v1/companion/credentials/update', { username: 'carla.credo', password: 'CarlaPass1', newUsername: 'x' }, token)).status, 422);
+  assert.equal((await post('/v1/companion/credentials/update', { username: 'carla.credo', password: 'CarlaPass1', newUsername: 'Taken.Name' }, token)).status, 409, 'taken, ignoring case');
+  assert.equal((await post('/v1/companion/credentials/update', { username: 'carla.credo', password: 'wrong', newPassword: 'CarlaNew22' }, token)).status, 401);
+  const upd = await post('/v1/companion/credentials/update', { username: 'carla.credo', password: 'CarlaPass1', newUsername: 'carla.new', newPassword: 'CarlaNew22' }, token);
+  assert.equal(upd.status, 200);
+  const u = await upd.json();
+  assert.deepEqual([u.username, u.usernameChanged, u.passwordChanged], ['carla.new', true, true]);
+  token = u.accessToken;
+  // Valid in GoPreach at once; the old password no longer is; this device stays signed in with its new tokens.
+  assert.equal((await (await post('/v1/public/lookup-username', { username: 'carla.new' })).json()).person.id, 'cred01');
+  assert.equal((await (await post('/v1/public/lookup-username', { username: 'carla.credo' })).json()).person, null);
+  assert.equal((await post('/v1/auth/login', { email: 'cred01@gopreach.app', password: 'CarlaPass1' })).status, 401);
+  assert.equal((await post('/v1/auth/login', { email: 'cred01@gopreach.app', password: 'CarlaNew22' })).status, 200);
+  assert.equal((await getJ('/v1/companion/me', token)).body.username, 'carla.new');
+  const refreshed = await post('/v1/auth/refresh', { refreshToken: u.refreshToken });
+  assert.equal(refreshed.status, 200, "this device's new refresh token works");
+  token = (await refreshed.json()).accessToken;
+
+  // Five wrong tries in a row pause the checks, even for the right ones.
+  for (let i = 0; i < 5; i++) assert.equal((await post('/v1/companion/credentials/verify', { username: 'carla.new', password: `bad${i}` }, token)).status, 401);
+  assert.equal((await post('/v1/companion/credentials/verify', { username: 'carla.new', password: 'CarlaNew22' }, token)).status, 429);
+
+  // A publisher without a GoPreach username is told so (they create one instead).
+  const juan = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, (await login('go0001', 'Overseer1')).accessToken);
+  assert.equal((await post('/v1/companion/credentials/verify', { username: 'juan', password: 'Whatever1' }, juan.accessToken)).status, 404);
 });
