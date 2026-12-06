@@ -540,6 +540,17 @@ internal fun timeConsumed(v: Visit): String = "%d:%02d".format(v.timeConsumedMin
 fun reportFileName(d: HouseholderReportData, format: HouseholderReportFormat): String {
     val suffix = if (d.withVisits) " with Visit Records" else ""
     val group = d.groupName?.trim()?.takeIf { it.isNotEmpty() } ?: "FS Group"
+    // House Holder Records (records only): "[Publisher Full Name] Householder Records.pdf", or
+    // "[FS Group Name] Householder Records.pdf" for several publishers (the same names the Ministry Coordinates Tracker gives).
+    val oneHouseholder = d.scope == HouseholderExportScope.SELECTED_HOUSEHOLDERS && d.entries.size == 1
+    if (!d.withVisits && format == HouseholderReportFormat.PDF && !oneHouseholder) {
+        val base = when {
+            d.publishers.size == 1 && !(d.groupReport && d.scope == HouseholderExportScope.ALL) -> hhrFileBase(d.publishers.single().name)
+            d.groupReport || d.publishers.size > 1 -> hhrFileBase(hhrGroupName(d.groupName).takeIf { it != "—" } ?: group)
+            else -> hhrFileBase(d.generatedBy.ifBlank { "GoPreach" })
+        }
+        return "${safeFileName(base)}.${format.extension}"
+    }
     val base = when {
         d.scope == HouseholderExportScope.SELECTED_HOUSEHOLDERS && d.entries.size == 1 ->
             "${d.entries.single().assignedPublisher} - ${reportName(d.entries.single().person)}$suffix"
