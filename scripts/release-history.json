@@ -794,6 +794,14 @@
     "date": "2026-12-06",
     "notes": "Householder Records Only reports now print as one compact House Holder Record table: name, assigned publisher, last visited by, last visit, remarks and coordinates, one line per record.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.67",
+    "versionCode": 300,
+    "date": "2026-12-06",
+    "notes": "Householder Records: new Filter By (All, Municipality, Barangay) with Territory Scope (Assigned Territories Only or All Territories), searchable Municipality and Barangay lists, publisher, status and sort filters that work together, a summary of the filtered records, Clear All Filters, Select All Records, and GPS, last visit and Visit History on each record.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
