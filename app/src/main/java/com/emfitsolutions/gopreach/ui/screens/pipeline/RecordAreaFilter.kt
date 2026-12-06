@@ -210,9 +210,10 @@ private fun <T> FilterDropdown(
     }
 }
 
-/** Whether a record matches what was typed: any part of the name, or of its place, case-insensitive. A blank search matches everything. */
+/** Whether a record matches what was typed: any part of the name, of its place, of its publisher or of its "Visited By"
+ *  names, case-insensitive (the Ministry Coordinates Tracker's search finds the same records). A blank search matches everything. */
 fun InterestedPerson.matchesSearch(query: String, publisherName: String? = null): Boolean {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return true
-    return listOfNotNull(name, address, cityMunicipality, barangay, publisherName).any { it.lowercase().contains(q) }
+    return listOfNotNull(name, address, cityMunicipality, barangay, publisherName, visitedByNames).any { it.lowercase().contains(q) }
 }

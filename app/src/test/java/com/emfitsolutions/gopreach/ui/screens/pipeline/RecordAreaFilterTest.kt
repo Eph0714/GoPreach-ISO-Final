@@ -86,6 +86,12 @@ class RecordAreaFilterTest {
     }
 
     @Test
+    fun the_search_also_finds_the_visited_by_names() {
+        val list = listOf(person("1", "Solano", "Roxas").copy(name = "Maria Santos", visitedByNames = "Ana Reyes, Ben Cruz"), person("2", "Solano", "Quezon").copy(name = "Juan Dela Paz"))
+        assertEquals(listOf("1"), list.filter { it.matchesSearch("ben cruz") }.map { it.id })
+    }
+
+    @Test
     fun the_dropdown_choices_depend_on_the_municipality_picked() {
         val areas = authorizedAreas(GroupAccessScope.Congregation("c1"), "c1", emptySet(), claims)
         assertEquals(listOf("Bayombong", "Solano"), areas.municipalities())
