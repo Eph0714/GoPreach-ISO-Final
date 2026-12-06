@@ -762,6 +762,14 @@
     "date": "2026-12-06",
     "notes": "New: When a publisher asks to link the Ministry Coordinates Tracker app, or to set up a GoPreach username, the Secretary, Admins and their FS Group Overseer get an Approve / Later / Deny prompt. Open requests are also listed on Account Management. Publishers who are in GoPreach but have no username can tap \"First time? Set up my account\" on the sign-in screen. Fixed: the clock and icons at the top of the screen are readable again on light screens when the phone is in dark mode.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.63",
+    "versionCode": 296,
+    "date": "2026-12-06",
+    "notes": "New: approval requests (Ministry Coordinates Tracker links and username set-ups) now appear in the notification bell, and the new Approval Requests screen lists them all with Approve / Deny, including the ones you put off with \"Later\".",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
