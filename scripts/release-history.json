@@ -818,6 +818,14 @@
     "date": "2026-12-06",
     "notes": "House Holder Records (information only) is now landscape and has a Coordinates column after Visited By; tapping the coordinates in the PDF or the preview opens Google Maps. The report preview now has pinch zoom, zoom in/out, Fit to Width, Fit to Page, Reset and page navigation. Printing uses the report's own paper.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.70",
+    "versionCode": 303,
+    "date": "2026-12-06",
+    "notes": "Coordinate reader: Find Location now reads UTM, MGRS/USNG, UPS, PRS92 (PTM zones I-V), Plus Codes, geohash, Maidenhead, geo: links and map links, besides decimal, DMS and DDM, all on the phone. Readings with a corrected character, a reversed pair or two possible hemispheres must be confirmed and show why. The AI reader runs only when you tap it.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
