@@ -786,6 +786,14 @@
     "date": "2026-12-06",
     "notes": "The companion app is now called Ministry Coordinates Tracker everywhere (notifications, approval requests, security log). The security log also shows when a username or password is checked or changed in Ministry Coordinates Tracker.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.66",
+    "versionCode": 299,
+    "date": "2026-12-06",
+    "notes": "Householder Records Only reports now print as one compact House Holder Record table: name, assigned publisher, last visited by, last visit, remarks and coordinates, one line per record.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
