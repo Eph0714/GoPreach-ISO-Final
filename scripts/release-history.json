@@ -754,6 +754,14 @@
     "date": "2026-12-04",
     "notes": "New: Coordinate is now the first tab and where the app opens after sign-in. Capture a householder location with the camera, a gallery picture, your GPS position or by typing it, then Add to Householder Record, Save Location or Use Location Only; Copy, Explore, Navigate and Attach to an existing record are in the menu. Saved Locations can be searched and edited. Fixed: the first sign-in no longer says \"Server temporarily unavailable\".",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.62",
+    "versionCode": 295,
+    "date": "2026-12-06",
+    "notes": "New: When a publisher asks to link the Ministry Coordinates Tracker app, or to set up a GoPreach username, the Secretary, Admins and their FS Group Overseer get an Approve / Later / Deny prompt. Open requests are also listed on Account Management. Publishers who are in GoPreach but have no username can tap \"First time? Set up my account\" on the sign-in screen. Fixed: the clock and icons at the top of the screen are readable again on light screens when the phone is in dark mode.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
