@@ -70,12 +70,32 @@ object OfflinePlaceResolver {
         return inside
     }
 
+    /**
+     * The boundary keys lost the PSGC spelling of these barangays: "Ñ", "-" and "." became spaces ("OSME A"). The
+     * official names, keyed "MUNICIPALITY|BARANGAY". The same list as the Ministry Coordinates Tracker's resolver.
+     */
+    private val officialBarangayNames = mapOf(
+        "SOLANO|OSME A" to "Osmeña",
+        "SOLANO|PILAR D GALIMA" to "Pilar D. Galima",
+        "ARITAO|LATAR NOCNOC SAN FRANCISCO" to "Latar-Nocnoc-San Francisco",
+        "ARITAO|OCAO CAPINIAAN" to "Ocao-Capiniaan",
+        "BAYOMBONG|IPIL CUNEG" to "Ipil-Cuneg",
+        "KAYAPA|CABALATAN ALANG" to "Cabalatan-Alang",
+        "KAYAPA|ALANG SALACSAC" to "Alang-Salacsac",
+    )
+
+    /** The barangay's name for a boundary key ("SOLANO|OSME A" → "Osmeña"). */
+    internal fun barangayName(key: String): String = officialBarangayNames[key] ?: display(key.substringAfter('|'), stripPob = true)
+
+    private val roman = Regex("^[IVX]+$")
+
     /** Boundary names are stored upper-case and abbreviated ("STA CRUZ", "DISTRICT III POB"); the PSGC list spells them out. */
-    private fun display(name: String, stripPob: Boolean): String {
+    internal fun display(name: String, stripPob: Boolean): String {
         var n = name.trim()
         if (stripPob) n = n.removeSuffix(" POB").trim()
         n = n.replace(Regex("\\bSTA\\b"), "SANTA").replace(Regex("\\bSTO\\b"), "SANTO")
-        return n.lowercase().split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+        // Roman numerals stay upper-case: "District III", not "District Iii".
+        return n.split(" ").joinToString(" ") { w -> if (w.isEmpty() || roman.matches(w)) w else w.lowercase().replaceFirstChar { it.uppercase() } }
     }
 
     /** The address the point falls in, or null when it is outside the bundled boundaries. */
@@ -84,7 +104,7 @@ object OfflinePlaceResolver {
         val municipality = municipalities.orEmpty().firstOrNull { it.contains(lng, lat) } ?: return@withContext null
         val barangay = barangays.orEmpty().firstOrNull { it.key.startsWith(municipality.key + "|") && it.contains(lng, lat) }
         GeocodedAddress(
-            barangay = barangay?.let { display(it.key.substringAfter('|'), stripPob = true) },
+            barangay = barangay?.let { barangayName(it.key) },
             cityMunicipality = display(municipality.key, stripPob = false),
             province = PROVINCE,
         )
