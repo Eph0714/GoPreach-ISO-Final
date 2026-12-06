@@ -274,7 +274,7 @@ test('credentials created from the companion app work for the GoPreach sign-in, 
   assert.equal(me.username, 'preyes');
 });
 
-test('CORS: only the Ministry Tracker web origin, only on the companion endpoints and push', async () => {
+test('CORS: only the Ministry Coordinates Tracker web origin, only on the companion endpoints and push', async () => {
   const pre = (path, origin) => fetch(`${base}${path}`, { method: 'OPTIONS', headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization, content-type' } });
   const ok = await pre('/v1/companion/pull', 'https://eph0714.github.io');
   assert.equal(ok.status, 204);
@@ -285,7 +285,7 @@ test('CORS: only the Ministry Tracker web origin, only on the companion endpoint
   assert.equal((await pre('/v1/sync/pull', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the congregation-wide pull is not offered');
 });
 
-test('a linked phone ends another Ministry Tracker session of the same publisher, never a GoPreach session or its own', async () => {
+test('a linked phone ends another Ministry Coordinates Tracker session of the same publisher, never a GoPreach session or its own', async () => {
   const sec = await login('sec001', 'Secretary1');
   const a = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
   const b = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
@@ -314,7 +314,7 @@ test('GoPreach sign-up: an officer approves, no tokens before the account exists
   assert.equal((await post(`/v1/companion/link-requests/${r.requestId}/approve`, {}, sec)).status, 200);
   const types = (await store.secList('secevent', 'maria1', { limit: 50 })).map((e) => e.data.type);
   assert.ok(types.includes('SIGNUP_APPROVED'), 'the approval is recorded as a sign-up');
-  assert.ok(!types.includes('COMPANION_LINK_APPROVED'), 'not as a Ministry Tracker link');
+  assert.ok(!types.includes('COMPANION_LINK_APPROVED'), 'not as a Ministry Coordinates Tracker link');
 
   const s = await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json();
   assert.deepEqual(s, { status: 'approved', purpose: 'signup' }, 'no tokens for a sign-up');
@@ -342,7 +342,7 @@ test('GoPreach sign-up: an officer approves, no tokens before the account exists
   assert.equal((await r2.json()).error, 'account-exists');
 });
 
-test('a Ministry Tracker request cannot set up a username, and a denied sign-up stays denied', async () => {
+test('a Ministry Coordinates Tracker request cannot set up a username, and a denied sign-up stays denied', async () => {
   const sec = (await login('sec001', 'Secretary1')).accessToken;
   await put('people', 'dino01', person('Dino', 'Diaz'));
   const m = await (await post('/v1/public/companion/match', { firstName: 'Dino', lastName: 'Diaz' })).json();

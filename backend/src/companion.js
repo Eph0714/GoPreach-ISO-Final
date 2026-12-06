@@ -65,7 +65,7 @@ function passwordProblem(password) {
   }
   return null;
 }
-/** Wrong username / password checks from Ministry Tracker's Security Login before the checks pause for that person. */
+/** Wrong username / password checks from Ministry Coordinates Tracker's Security Login before the checks pause for that person. */
 export const CRED_MAX_FAILS = 5;
 export const CRED_FAIL_WINDOW_MS = 15 * 60_000;
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,40}$/;
@@ -263,7 +263,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       const actor = await loadActor(req.personId, get, list);
       if (!actor.known || !(await mayDecide(actor, await loadGrant(req.personId, get), r.personId))) return res.status(403).json({ error: 'Not allowed' });
       await store.secPut('clink', r.id, r.personId, { ...r.data, status, decidedBy: req.personId, decidedAt: Date.now() });
-      // A sign-up is recorded as such, so the person's history does not call it a Ministry Tracker link.
+      // A sign-up is recorded as such, so the person's history does not call it a Ministry Coordinates Tracker link.
       const kind = purposeOf(r.data) === 'signup' ? (status === 'approved' ? 'SIGNUP_APPROVED' : 'SIGNUP_DENIED') : (status === 'approved' ? 'COMPANION_LINK_APPROVED' : 'COMPANION_LINK_DENIED');
       await sec.event(r.personId, kind, { result: status === 'approved' ? 'success' : 'rejected', by: req.personId, notify: true, meta: { device: r.data.device?.name ?? null, requestId: r.id } });
       const what = purposeOf(r.data) === 'signup' ? 'GoPreach username set-up' : 'Ministry Coordinates Tracker';
@@ -388,8 +388,8 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       if (!personal && scope.kind !== 'group') return res.status(403).json({ error: 'Not allowed' });
       const what = `${str(b.action, 20) || 'export'} ${str(b.scope, 60) || 'report'}, ${str(b.content, 60) || ''} (${str(b.format, 10) || 'pdf'}): ` +
         `${n(b.publishers)} publishers, ${n(b.householders)} householders, ${n(b.visits)} visits${b.offline ? ', from records on the phone' : ''}`;
-      if (personal) await audit(store, req.personId, 'REPORT_EXPORTED', 'Person', req.personId, `Ministry Tracker: ${what}`);
-      else await audit(store, req.personId, 'GROUP_REPORT_EXPORTED', 'Group', scope.groupId ?? '', `Ministry Tracker: ${what}`);
+      if (personal) await audit(store, req.personId, 'REPORT_EXPORTED', 'Person', req.personId, `Ministry Coordinates Tracker: ${what}`);
+      else await audit(store, req.personId, 'GROUP_REPORT_EXPORTED', 'Group', scope.groupId ?? '', `Ministry Coordinates Tracker: ${what}`);
       res.json({ ok: true });
     } catch (e) { fail(res, e, 'report log'); }
   });
@@ -410,7 +410,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
     } catch (e) { fail(res, e, 'visible'); }
   });
 
-  // A linked phone may end the caller's OTHER Ministry Tracker sessions (a lost phone) without a recently typed password, which a publisher without
+  // A linked phone may end the caller's OTHER Ministry Coordinates Tracker sessions (a lost phone) without a recently typed password, which a publisher without
   // credentials does not have. Never a GoPreach session: those keep needing GoPreach's own "recent sign-in" rule.
   app.post('/v1/companion/devices/:sessionId/revoke', enabled, auth, async (req, res) => {
     try {
@@ -456,7 +456,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
     } catch (e) { fail(res, e, 'credentials'); }
   });
 
-  // ---- Security Login: Ministry Tracker's optional app lock with the publisher's own GoPreach username and password ------------------------------------------------
+  // ---- Security Login: Ministry Coordinates Tracker's optional app lock with the publisher's own GoPreach username and password ------------------------------------------------
   // The linked app proves the person knows them (never the password back, and a wrong guess never says which part was wrong). A few wrong tries in a row pause
   // the checks for that person; the global sign-in limits are untouched.
   const credFails = new Map(); // personId -> recent wrong tries

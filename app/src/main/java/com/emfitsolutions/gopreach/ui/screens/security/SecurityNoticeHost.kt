@@ -194,7 +194,7 @@ fun SecurityNoticeHost(onReview: () -> Unit = { SecurityNav.open?.invoke() }, vi
 fun linkRequestTitle(r: PendingLinkRequest): String = when {
     r.purpose == LinkRequestPurpose.SIGNUP -> "Username set-up request"
     r.self -> "Link Ministry Coordinates Tracker?"
-    else -> "Ministry Tracker link request"
+    else -> "Ministry Coordinates Tracker link request"
 }
 
 fun linkRequestText(r: PendingLinkRequest): String {

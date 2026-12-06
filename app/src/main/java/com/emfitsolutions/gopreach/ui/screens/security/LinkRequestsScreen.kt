@@ -66,7 +66,7 @@ class LinkRequestsViewModel(private val inbox: LinkRequestInbox) : ViewModel() {
             _message.value = when {
                 !ok -> "That request is no longer open: someone else may have answered it, or it expired."
                 approve && r.purpose == LinkRequestPurpose.SIGNUP -> "Approved. ${r.name} can now choose a username and password."
-                approve -> "Approved. The Ministry Tracker app of ${r.name} is now linked."
+                approve -> "Approved. The Ministry Coordinates Tracker app of ${r.name} is now linked."
                 else -> "Denied. Nothing was opened for ${r.name}."
             }
             runCatching { inbox.refresh() }
@@ -134,7 +134,7 @@ fun LinkRequestsScreen(onBack: () -> Unit, viewModel: LinkRequestsViewModel = ko
             title = { Text(if (approve) "Approve this request?" else "Deny this request?") },
             text = {
                 Text(
-                    if (approve) "${r.name}: " + (if (r.purpose == LinkRequestPurpose.SIGNUP) "they will be able to choose a GoPreach username and password." else "their Ministry Tracker app will be linked to their publisher record.")
+                    if (approve) "${r.name}: " + (if (r.purpose == LinkRequestPurpose.SIGNUP) "they will be able to choose a GoPreach username and password." else "their Ministry Coordinates Tracker app will be linked to their publisher record.")
                     else "${r.name}: nothing is opened. They can ask again later.",
                 )
             },

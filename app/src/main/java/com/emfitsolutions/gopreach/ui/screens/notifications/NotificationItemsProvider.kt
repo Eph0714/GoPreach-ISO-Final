@@ -81,8 +81,8 @@ class NotificationItemsProvider(
                     category = NotificationCategory.APPROVAL_REQUEST,
                     title = when {
                         r.purpose == com.emfitsolutions.gopreach.data.repository.LinkRequestPurpose.SIGNUP -> "Username set-up request: ${r.name}"
-                        r.self -> "Link your Ministry Tracker app?"
-                        else -> "Ministry Tracker link request: ${r.name}"
+                        r.self -> "Link your Ministry Coordinates Tracker app?"
+                        else -> "Ministry Coordinates Tracker link request: ${r.name}"
                     },
                     subtitle = listOfNotNull(r.congregation, r.device).joinToString(" · ").ifBlank { "Waiting for your approval" },
                     timestamp = r.requestedAtMillis,
