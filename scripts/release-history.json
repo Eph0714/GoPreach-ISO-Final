@@ -834,6 +834,14 @@
     "date": "2026-12-06",
     "notes": "Visited By on Searching, Return Visit and Bible Study records and visits: one or more names, starting with your own; shown in details and reports.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.72",
+    "versionCode": 305,
+    "date": "2026-12-06",
+    "notes": "Search in Searching, Return Visit and Bible Study now also finds records by their Visited By names.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
