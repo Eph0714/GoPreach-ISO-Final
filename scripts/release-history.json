@@ -770,6 +770,14 @@
     "date": "2026-12-06",
     "notes": "New: approval requests (Ministry Coordinates Tracker links and username set-ups) now appear in the notification bell, and the new Approval Requests screen lists them all with Approve / Deny, including the ones you put off with \"Later\".",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.64",
+    "versionCode": 297,
+    "date": "2026-12-06",
+    "notes": "Group Householder Records: your own records are tagged My Records and the totals row reads GRAND TOTAL in the PDF and Excel reports.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
