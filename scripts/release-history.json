@@ -898,6 +898,14 @@
     "date": "2026-12-07",
     "notes": "Sync: a change the GoPreach server could not apply because of a problem on its side now stays waiting and is sent again automatically, never marked as failed. Linking Ministry Coordinates Tracker: asking again from the same phone replaces the earlier request, so there is no limit of three waiting requests. The Ministry Coordinates Tracker web app can now download My Planner and Field Service Report records. Your saved records are kept when updating.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.80",
+    "versionCode": 313,
+    "date": "2026-12-07",
+    "notes": "Remember me now works for several accounts on one phone: after you type a remembered username, its password is filled in, stays hidden (it cannot be shown), and you still tap Sign In. Changing the username clears it; unticking Remember me forgets that account right away. Log Out still closes everything and returns to the login screen; signing in again opens your home screen. Your saved records are kept when updating.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
