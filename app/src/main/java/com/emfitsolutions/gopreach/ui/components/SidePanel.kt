@@ -420,8 +420,8 @@ fun adminSideItems(caps: AdminCapabilities, includeTabModules: Boolean = false):
             if (canOpenSnapshots) add(SideItem("Saved Field Service Records", Icons.Rounded.History, Destinations.MONTHLY_SNAPSHOTS))
             // Publisher Assignment for an FS Group officer who is not a congregation-wide manager: the same module, limited to their own group.
             if (isGroupOfficer && !canManageHouseholderAssignment && !isCircuitOverseer) add(SideItem(stringResource(Res.string.side_publisher_assignment), Icons.Rounded.AssignmentInd, Destinations.PUBLISHER_ASSIGNMENT))
-            // Group Householder Records: the Overseer, Servant and Assistant of an FS Group, for their own group only.
-            if (isGroupOfficer && !isCircuitOverseer) add(SideItem("Group Householder Records", Icons.Rounded.Groups, Destinations.GROUP_HOUSEHOLDER_RECORDS))
+            // Householder Records: an FS Group officer (their own group) and a congregation-wide role (the whole congregation); both also see their own.
+            if ((isGroupOfficer || canReadAllSnapshots) && !isCircuitOverseer) add(SideItem("Householder Records", Icons.Rounded.Groups, Destinations.GROUP_HOUSEHOLDER_RECORDS))
             if (canViewDeletedRecords) add(SideItem("Deleted Records", Icons.Rounded.RestoreFromTrash, Destinations.DELETED_RECORDS))
             // "Consolidate 'Forward Request' Modules for Super Admin" — one
             // entry only. For Super-Admin, GoPreachNavGraph passes

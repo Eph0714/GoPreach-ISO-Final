@@ -1,5 +1,6 @@
 package com.emfitsolutions.gopreach.domain
 
+import com.emfitsolutions.gopreach.data.model.AdminRole
 import com.emfitsolutions.gopreach.data.model.Group
 import com.emfitsolutions.gopreach.data.model.InterestedPerson
 import com.emfitsolutions.gopreach.data.model.PipelineStage
@@ -34,13 +35,27 @@ data class HouseholderRecordAccess(
     val officerLabel: String? = null,
     /** Whose records are inside: only [personId] in [Mode.OWN]; the group's members (the officer included) in [Mode.GROUP]. */
     val publisherIds: Set<String> = setOf(personId),
+    /** The congregation of [Mode.CONGREGATION]: every assigned record of it is inside. */
+    val congregationId: String? = null,
 ) {
-    enum class Mode { OWN, GROUP }
+    enum class Mode(val label: String) {
+        OWN("My House Holder Records"),
+        GROUP("FS Group House Holder Records"),
+        CONGREGATION("Congregation House Holder Records"),
+    }
 
     val isGroup: Boolean get() = mode == Mode.GROUP
+    val isCongregation: Boolean get() = mode == Mode.CONGREGATION
+
+    /** Records of more than one publisher (FS Group or Congregation): the publisher is shown and can be chosen. */
+    val isShared: Boolean get() = mode != Mode.OWN
+
+    /** The congregation the records must be in, or null for no limit (own records). */
+    private val inCongregation: String? get() = if (isCongregation) congregationId else group?.congregationId
 
     /** Whether records assigned to [publisherPersonId] are inside this access. */
-    fun allowsPublisher(publisherPersonId: String): Boolean = publisherPersonId.isNotBlank() && publisherPersonId in publisherIds
+    fun allowsPublisher(publisherPersonId: String): Boolean =
+        publisherPersonId.isNotBlank() && (isCongregation || publisherPersonId in publisherIds)
 
     /** Whether [record] may be viewed and exported here. */
     fun allows(record: InterestedPerson): Boolean =
@@ -48,14 +63,14 @@ data class HouseholderRecordAccess(
             record.status == RecordStatus.ACTIVE &&
             record.pipelineStage in PipelineStage.ministry &&
             allowsPublisher(record.publisherPersonId) &&
-            (group == null || record.congregationId == group.congregationId)
+            (inCongregation == null || record.congregationId == inCongregation)
 
     /**
      * Whether [record] belongs to this access by its assigned publisher alone, whatever its status: what a Ministry list
      * (including its Recycle Bin) may put into a quick export.
      */
     fun ownsRecord(record: InterestedPerson): Boolean =
-        personId.isNotBlank() && allowsPublisher(record.publisherPersonId) && (group == null || record.congregationId == group.congregationId)
+        personId.isNotBlank() && allowsPublisher(record.publisherPersonId) && (inCongregation == null || record.congregationId == inCongregation)
 
     /** Every record of [records] this access allows, each once. */
     fun filter(records: Iterable<InterestedPerson>): List<InterestedPerson> = records.filter(::allows).distinctBy { it.id }
@@ -83,9 +98,44 @@ data class HouseholderRecordAccess(
             return HouseholderRecordAccess(personId, Mode.GROUP, group, label, fsGroupMemberIds(group, assignments) + personId)
         }
 
-        /** [Mode.GROUP] when [wanted] and the person is an officer; otherwise their own records only. */
-        fun resolve(personId: String, wanted: Mode, congregationId: String?, groups: List<Group>, assignments: List<RoleAssignment>): HouseholderRecordAccess =
-            (if (wanted == Mode.GROUP) group(personId, congregationId, groups, assignments) else null) ?: own(personId)
+        /**
+         * The whole-congregation access of [personId], or null when they hold no congregation-wide role there: the Super
+         * Admin, or an ACTIVE Admin, Coordinator Elder, Service Overseer or Secretary assignment in [congregationId]
+         * (the same roles the server lets read every record of the congregation).
+         */
+        fun congregation(personId: String, congregationId: String?, assignments: List<RoleAssignment>, isSuperAdmin: Boolean = false): HouseholderRecordAccess? {
+            if (personId.isBlank() || congregationId.isNullOrBlank()) return null
+            val wide = isSuperAdmin || assignments.any { a ->
+                a.personId == personId && a.status == RoleAssignmentStatus.ACTIVE && a.congregationId == congregationId &&
+                    (a.resolvedRoleTypeOrNull() as? RoleType.Admin)?.role in CONGREGATION_WIDE_ROLES
+            }
+            if (!wide) return null
+            return HouseholderRecordAccess(personId, Mode.CONGREGATION, officerLabel = "Congregation", congregationId = congregationId)
+        }
+
+        /** The views [personId] may choose, My House Holder Records first. */
+        fun available(personId: String, congregationId: String?, groups: List<Group>, assignments: List<RoleAssignment>, isSuperAdmin: Boolean = false): List<Mode> =
+            listOfNotNull(
+                Mode.OWN,
+                Mode.GROUP.takeIf { group(personId, congregationId, groups, assignments) != null },
+                Mode.CONGREGATION.takeIf { congregation(personId, congregationId, assignments, isSuperAdmin) != null },
+            )
+
+        /** [wanted] when the person may have it; otherwise their own records only. */
+        fun resolve(
+            personId: String,
+            wanted: Mode,
+            congregationId: String?,
+            groups: List<Group>,
+            assignments: List<RoleAssignment>,
+            isSuperAdmin: Boolean = false,
+        ): HouseholderRecordAccess = when (wanted) {
+            Mode.OWN -> null
+            Mode.GROUP -> group(personId, congregationId, groups, assignments)
+            Mode.CONGREGATION -> congregation(personId, congregationId, assignments, isSuperAdmin)
+        } ?: own(personId)
+
+        private val CONGREGATION_WIDE_ROLES = setOf(AdminRole.ADMIN_PER_CONGREGATION, AdminRole.COORDINATOR_ELDER, AdminRole.SERVICE_OVERSEER, AdminRole.SECRETARY)
     }
 }
 

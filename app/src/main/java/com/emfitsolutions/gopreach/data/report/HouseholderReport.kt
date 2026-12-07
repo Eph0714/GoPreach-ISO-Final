@@ -188,7 +188,8 @@ enum class VisitRecordsFilter(val label: String) {
 
 /** The search and filters of the Householder Records pages. Every field narrows; the defaults match everything. */
 data class HouseholderRecordFilter(
-    val stage: PipelineStage? = null,
+    /** The statuses to keep; empty: every status. Several can be chosen at once. */
+    val stages: Set<PipelineStage> = emptySet(),
     /** Householder name (and place, status or publisher): every word typed must appear somewhere. */
     val query: String = "",
     val province: String? = null,
@@ -203,6 +204,9 @@ data class HouseholderRecordFilter(
     val territory: TerritoryScope = TerritoryScope.ASSIGNED,
     /** The FS Group's assigned territory: what Assigned Territories Only keeps to. Empty: none assigned (or not known). */
     val assigned: List<TerritoryPlace> = emptyList(),
+    /** Last visited between these two moments (the start of the first day and the end of the last), both included. */
+    val visitedFrom: Long? = null,
+    val visitedTo: Long? = null,
 ) {
     /** Something narrows the records (the territory list alone does not). */
     val isActive: Boolean get() = copy(assigned = emptyList(), territory = TerritoryScope.ASSIGNED) != HouseholderRecordFilter() || placeNarrows
@@ -216,13 +220,16 @@ data class HouseholderRecordFilter(
 
     fun matches(e: HouseholderReportEntry, now: Long): Boolean {
         val p = e.person
-        return (stage == null || p.pipelineStage == stage) &&
+        val last = e.lastVisitDate
+        return (stages.isEmpty() || p.pipelineStage in stages) &&
             matchesReportSearch(p, query, e.assignedPublisher) &&
             (province == null || sameProvince(p.province, province)) &&
             (municipality == null || samePlace(p.cityMunicipality, municipality)) &&
             (barangay == null || samePlace(p.barangay, barangay)) &&
             (!placeNarrows || inAssignedTerritory(p, assigned, barangayLevel = filterBy == PlaceFilterBy.BARANGAY)) &&
-            lastVisit.matches(e.lastVisitDate, now) &&
+            lastVisit.matches(last, now) &&
+            (visitedFrom == null || (last != null && last >= visitedFrom)) &&
+            (visitedTo == null || (last != null && last <= visitedTo)) &&
             when (visitRecords) {
                 VisitRecordsFilter.ANY -> true
                 VisitRecordsFilter.WITH -> e.visitCount > 0
@@ -233,13 +240,14 @@ data class HouseholderRecordFilter(
 
     /** "Status: Searching · Barangay: Poblacion · With Visit Records", or "None" — printed on a Filtered Records report. */
     fun describe(names: Map<String, String>): String = buildList {
-        stage?.let { add("Status: ${it.reportLabel()}") }
+        if (stages.isNotEmpty()) add("Status: " + reportStages.filter { it in stages }.joinToString(", ") { it.reportLabel() })
         query.trim().takeIf { it.isNotEmpty() }?.let { add("Search: \"$it\"") }
         addAll(placeDescription())
         province?.let { add("Province: $it") }
         municipality?.let { add("Municipality/City: $it") }
         barangay?.let { add("Barangay: $it") }
         if (lastVisit != LastVisitFilter.ANY) add("Last Visit: ${lastVisit.label}")
+        if (visitedFrom != null || visitedTo != null) add("Last Visited: ${visitedFrom?.let { hvDate(it) } ?: "…"} – ${visitedTo?.let { hvDate(it) } ?: "…"}")
         if (visitRecords != VisitRecordsFilter.ANY) add(visitRecords.label)
         publisherId?.let { add("Assigned Publisher: ${names[it] ?: NOT_RECORDED}") }
     }.joinToString(" · ").ifEmpty { "None" }
@@ -319,6 +327,8 @@ data class HouseholderReportData(
     val groupName: String? = null,
     /** Made in Group Householder Records: several publishers are arranged publisher by publisher. */
     val groupReport: Boolean = false,
+    /** Made in Congregation House Holder Records (a congregation-wide role): headed and named after the congregation. */
+    val congregationReport: Boolean = false,
     /** The filters of a Filtered Records report. */
     val filterText: String? = null,
     /** The personId of [generatedBy]: an FS Group officer's own records are tagged "My Records". */
@@ -374,6 +384,7 @@ fun buildHouseholderReport(
     filterText: String? = null,
     generatedById: String? = null,
     publisherInfo: Map<String, HvPublisherInfo> = emptyMap(),
+    congregationReport: Boolean = false,
 ): HouseholderReportData {
     val rows = picked.filter { it.person.pipelineStage in reportStages }.distinctBy { it.person.id }
         .map { if (type == HouseholderReportType.WITH_VISITS) it else it.copy(visits = emptyList()) }
@@ -395,7 +406,8 @@ fun buildHouseholderReport(
         names = names,
         congregationName = congregationName,
         groupName = groupName,
-        groupReport = groupReport,
+        groupReport = groupReport || congregationReport,
+        congregationReport = congregationReport,
         filterText = if (scope == HouseholderExportScope.FILTERED) filterText else null,
         generatedById = generatedById,
         publisherInfo = publisherInfo,
@@ -437,7 +449,8 @@ fun recordCoordinates(p: InterestedPerson): String =
 
 /** The Report Owner line: the FS Group of a report with several of its publishers, else the one publisher. */
 fun recordOwner(d: HouseholderReportData): String =
-    if (d.groupReport && d.publishers.size > 1) d.groupName?.takeIf { it.isNotBlank() } ?: "FS Group"
+    if (d.congregationReport && d.publishers.size > 1) congregationLabel(d)
+    else if (d.groupReport && d.publishers.size > 1) d.groupName?.takeIf { it.isNotBlank() } ?: "FS Group"
     else if (d.publishers.isEmpty()) d.generatedBy.ifBlank { NOT_RECORDED } else d.assignedPublisherText
 
 /** The Status Filter line: "All", one status, or the statuses present. */
@@ -537,6 +550,16 @@ internal fun timeConsumed(v: Visit): String = "%d:%02d".format(v.timeConsumedMin
 
 // ------------------------------------------------------------------ file names
 
+/** "Solano Central Congregation" ("Congregation" is added when the name lacks it). */
+fun congregationLabel(d: HouseholderReportData): String {
+    val c = oneLine(d.congregationName)
+    return when {
+        c.isEmpty() -> "Congregation"
+        c.contains("congregation", ignoreCase = true) -> c
+        else -> "$c Congregation"
+    }
+}
+
 /** "Field Service Group 1" for a group "1", "Group 1" or "FS Group 01"; any other name as it is. */
 fun groupFileLabel(group: String?): String {
     val g = oneLine(group)
@@ -557,7 +580,7 @@ fun groupFileLabel(group: String?): String {
  */
 fun reportFileName(d: HouseholderReportData, format: HouseholderReportFormat): String {
     val history = if (d.withVisits) " with Visit History" else ""
-    val group = groupFileLabel(d.groupName)
+    val group = if (d.congregationReport) congregationLabel(d) else groupFileLabel(d.groupName)
     val owner = d.generatedBy.ifBlank { "GoPreach" }
     val one = d.publishers.singleOrNull()?.name ?: owner
     val category = if (d.scope == HouseholderExportScope.FILTERED && d.statuses.size == 1) "${d.statuses.single().reportLabel()} " else ""

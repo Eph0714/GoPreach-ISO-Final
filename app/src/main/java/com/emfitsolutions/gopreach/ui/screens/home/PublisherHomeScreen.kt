@@ -402,7 +402,7 @@ fun PublisherHomeScreen(
         if (caps.canOpenEditRequests) add(SideItem("FS Group Report Edit Requests", Icons.Rounded.History, Destinations.EDIT_REQUESTS))
         if (caps.canOpenSnapshots) add(SideItem("Saved Field Service Records", Icons.Rounded.History, Destinations.MONTHLY_SNAPSHOTS))
         if (caps.isGroupOfficer) add(SideItem("Account Management", Icons.Rounded.AssignmentInd, Destinations.ACCOUNT_MANAGEMENT))
-        if (caps.isGroupOfficer) add(SideItem("Group Householder Records", Icons.Rounded.Groups, Destinations.GROUP_HOUSEHOLDER_RECORDS))
+        if (caps.isGroupOfficer || caps.canReadAllSnapshots) add(SideItem("Householder Records", Icons.Rounded.Groups, Destinations.GROUP_HOUSEHOLDER_RECORDS))
     }
     val responsibilityItems: List<SideItem> = if (!hasAdminRoles) listOf(SideItem("Security & Device Management", Icons.Rounded.Security, Destinations.SECURITY)) + officerItems else adminSideItems(caps, includeTabModules = true)
         .filter { it.route !in tileRoutes }

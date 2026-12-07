@@ -57,6 +57,8 @@ data class HouseholderRecordsState(
     val ownCongregationId: String? = null,
     /** personId -> Status and Congregation Role of the publishers these records belong to (and the viewer). */
     val publisherInfo: Map<String, HvPublisherInfo> = emptyMap(),
+    /** The views this person may choose: My, FS Group (an officer), Congregation (a congregation-wide role). */
+    val available: List<HouseholderRecordAccess.Mode> = listOf(HouseholderRecordAccess.Mode.OWN),
 ) {
     val counts: StatusCounts by lazy { StatusCounts.of(entries.map { it.person }) }
     val visitCount: Int get() = entries.sumOf { it.visitCount }
@@ -95,6 +97,7 @@ class HouseholderRecordsViewModel(
         val assignments: List<RoleAssignment>,
         val people: Map<String, String>,
         val congregations: Map<String, String>,
+        val superAdmins: Set<String>,
     )
 
     /** The authorized records of [personId] in [wanted] mode (falls back to their own records when they are not an officer). */
@@ -103,9 +106,9 @@ class HouseholderRecordsViewModel(
             interestedPersonRepository.observeAll(),
             groupRepository.observeAll(),
             roleAssignmentRepository.observeAll(),
-            personRepository.observeAll().map { list -> list.associate { it.id to it.fullName.trim() } },
+            personRepository.observeAll().map { list -> list.associate { it.id to it.fullName.trim() } to list.filter { it.isSuperAdmin }.mapTo(HashSet()) { it.id } },
             congregationRepository.observeAll().map { list -> list.associate { it.id to it.name } },
-        ) { records, groups, assignments, people, congregations -> Base(records, groups, assignments, people, congregations) }
+        ) { records, groups, assignments, (people, superAdmins), congregations -> Base(records, groups, assignments, people, congregations, superAdmins) }
         val territory = combine(territoryAssignmentRepository.observeAssignments(), territoryAssignmentRepository.observeBarangayClaims()) { a, c -> a to c }
         return combine(base, visitRepository.observeAllVisits(), territory) { b, visits, (assignments, claims) ->
             val state = build(personId, wanted, congregationId, b, visits)
@@ -115,7 +118,8 @@ class HouseholderRecordsViewModel(
     }
 
     private fun build(personId: String, wanted: HouseholderRecordAccess.Mode, congregationId: String?, b: Base, visits: List<Visit>): HouseholderRecordsState {
-        val access = HouseholderRecordAccess.resolve(personId, wanted, congregationId, b.groups, b.assignments)
+        val superAdmin = personId in b.superAdmins
+        val access = HouseholderRecordAccess.resolve(personId, wanted, congregationId, b.groups, b.assignments, superAdmin)
         val allowed = access.filter(b.records)
         val ids = allowed.mapTo(HashSet()) { it.id }
         val visitsByPerson = visits.filter { it.interestedPersonId in ids }.distinctBy { it.interestedPersonId to it.id }.groupBy { it.interestedPersonId }
@@ -133,10 +137,15 @@ class HouseholderRecordsViewModel(
         val ownGroup = access.group ?: b.groups.firstOrNull { g ->
             g.status == RecordStatus.ACTIVE && (congregationId.isNullOrBlank() || g.congregationId == congregationId) && personId in fsGroupMemberIds(g, b.assignments)
         }
-        val congregation = (access.group?.congregationId ?: congregationId)?.let { b.congregations[it] }
+        val congregation = (access.group?.congregationId ?: access.congregationId ?: congregationId)?.let { b.congregations[it] }
 
         val byPublisher = entries.groupBy { it.publisherId }
-        val publisherIds = if (access.isGroup) access.publisherIds else setOf(personId)
+        // FS Group: every member (zeros for those without records). Congregation: the publishers who have records.
+        val publisherIds = when (access.mode) {
+            HouseholderRecordAccess.Mode.OWN -> setOf(personId)
+            HouseholderRecordAccess.Mode.GROUP -> access.publisherIds
+            HouseholderRecordAccess.Mode.CONGREGATION -> byPublisher.keys.filter { it.isNotBlank() }.toSet()
+        }
         val publishers = publisherIds.map { id ->
             val list = byPublisher[id].orEmpty()
             PublisherSummaryRow(id, names[id] ?: list.firstOrNull()?.assignedPublisher ?: "—", StatusCounts.of(list.map { it.person }), list.sumOf { it.visitCount })
@@ -155,6 +164,7 @@ class HouseholderRecordsViewModel(
             ownCongregationId = ownGroup?.congregationId ?: congregationId,
             publisherInfo = (publisherIds + personId + byPublisher.keys).filter { it.isNotBlank() }
                 .associateWith { hvPublisherInfo(it, b.assignments, b.groups) },
+            available = HouseholderRecordAccess.available(personId, congregationId, b.groups, b.assignments, superAdmin),
         )
     }
 
@@ -167,9 +177,13 @@ class HouseholderRecordsViewModel(
                 auditLogRepository.log(
                     actorPersonId = actor,
                     action = "EXPORT_HOUSEHOLDER_RECORDS",
-                    targetType = if (state.access.isGroup) "GroupHouseholderRecords" else "MyHouseholderRecords",
-                    targetId = state.access.group?.id,
-                    congregationId = state.access.group?.congregationId,
+                    targetType = when (state.access.mode) {
+                        HouseholderRecordAccess.Mode.OWN -> "MyHouseholderRecords"
+                        HouseholderRecordAccess.Mode.GROUP -> "GroupHouseholderRecords"
+                        HouseholderRecordAccess.Mode.CONGREGATION -> "CongregationHouseholderRecords"
+                    },
+                    targetId = state.access.group?.id ?: state.access.congregationId,
+                    congregationId = state.access.group?.congregationId ?: state.access.congregationId,
                     details = auditDescription(data, format, destination),
                 )
             }

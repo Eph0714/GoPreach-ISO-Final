@@ -416,6 +416,7 @@ fun visitHistoryOf(d: HouseholderReportData): HvReport {
     val one = pubs.singleOrNull()
     val single = if (several) null else (one?.name ?: d.generatedBy).uppercase(Locale.ROOT).ifBlank { HV_NOT_RECORDED } to info(one?.publisherId ?: d.generatedById.orEmpty())
     val line = if (!several) null else when {
+        d.congregationReport && d.scope == HouseholderExportScope.ALL -> "All Congregation Publishers (${pubs.size})"
         d.groupReport && d.scope == HouseholderExportScope.ALL -> "All Field Service Group Publishers (${pubs.size})"
         d.scope == HouseholderExportScope.SELECTED_PUBLISHERS -> "Selected Publishers (${pubs.size})"
         else -> "${pubs.size} publishers"
@@ -425,7 +426,8 @@ fun visitHistoryOf(d: HouseholderReportData): HvReport {
         date = d.generatedAt,
         sections = sections,
         congregation = d.congregationName,
-        group = d.groupName,
+        // A congregation report spans every FS Group: no one group is named.
+        group = if (d.congregationReport) null else d.groupName,
         publisherLine = line,
         preparedBy = if (d.groupReport) d.generatedBy else null,
         category = category,

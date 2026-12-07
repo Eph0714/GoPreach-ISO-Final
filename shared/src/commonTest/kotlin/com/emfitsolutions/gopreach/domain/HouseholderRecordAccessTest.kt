@@ -93,6 +93,47 @@ class HouseholderRecordAccessTest {
         assertFalse(HouseholderRecordAccess.own("").ownsRecord(record("u", "")))
     }
 
+    private fun admin(person: String, role: com.emfitsolutions.gopreach.data.model.AdminRole, congregation: String = "solano", active: Boolean = true) = RoleAssignment(
+        id = "ad-$person-$role", personId = person, roleType = RoleType.serialize(RoleType.Admin(role)), congregationId = congregation,
+        status = if (active) RoleAssignmentStatus.ACTIVE else RoleAssignmentStatus.INACTIVE,
+    )
+
+    @Test
+    fun aCongregationWideRoleSeesEveryAssignedRecordOfItsCongregationOnly() {
+        val roles = assignments + admin("sec", com.emfitsolutions.gopreach.data.model.AdminRole.SECRETARY) +
+            admin("old", com.emfitsolutions.gopreach.data.model.AdminRole.SECRETARY, active = false) +
+            admin("far", com.emfitsolutions.gopreach.data.model.AdminRole.SERVICE_OVERSEER, congregation = "bayombong") +
+            admin("elder", com.emfitsolutions.gopreach.data.model.AdminRole.REGULAR_ELDER)
+        val access = assertNotNull(HouseholderRecordAccess.congregation("sec", "solano", roles))
+        assertTrue(access.isShared)
+        assertTrue(access.allows(record("a", "ana")))
+        assertTrue(access.allows(record("c", "cara")), "every FS Group")
+        assertTrue(access.allows(record("z", "someone-without-a-group")))
+        assertFalse(access.allows(record("x", "ana", congregation = "bayombong")), "never another congregation")
+        assertFalse(access.allows(record("u", "")), "never a record without a publisher")
+        assertFalse(access.allows(record("uhh", "ana", stage = PipelineStage.UNASSIGNED_HH)))
+        assertNull(HouseholderRecordAccess.congregation("old", "solano", roles), "an inactive role")
+        assertNull(HouseholderRecordAccess.congregation("far", "solano", roles), "a role in another congregation")
+        assertNull(HouseholderRecordAccess.congregation("elder", "solano", roles), "a Regular Elder is not congregation-wide")
+        assertNull(HouseholderRecordAccess.congregation("go", "solano", roles), "a group officer is not congregation-wide")
+        assertNotNull(HouseholderRecordAccess.congregation("root", "solano", roles, isSuperAdmin = true))
+        assertNull(HouseholderRecordAccess.congregation("root", null, roles, isSuperAdmin = true), "no congregation chosen")
+        assertEquals(HouseholderRecordAccess.Mode.OWN, HouseholderRecordAccess.resolve("ana", HouseholderRecordAccess.Mode.CONGREGATION, "solano", listOf(g1), roles).mode)
+    }
+
+    @Test
+    fun theViewsOnOfferFollowTheRoles() {
+        val roles = assignments + admin("go", com.emfitsolutions.gopreach.data.model.AdminRole.COORDINATOR_ELDER)
+        val m = HouseholderRecordAccess.Mode.entries
+        assertEquals(listOf(m[0]), HouseholderRecordAccess.available("ana", "solano", listOf(g1, g2), roles))
+        assertEquals(listOf(m[0], m[1]), HouseholderRecordAccess.available("ga", "solano", listOf(g1, g2), roles))
+        assertEquals(m, HouseholderRecordAccess.available("go", "solano", listOf(g1, g2), roles))
+        assertEquals(
+            listOf("My House Holder Records", "FS Group House Holder Records", "Congregation House Holder Records"),
+            m.map { it.label },
+        )
+    }
+
     @Test
     fun unassignedRecycledAndUnassignedHouseholdersAreNeverIncluded() {
         val access = assertNotNull(HouseholderRecordAccess.group("go", "solano", listOf(g1), assignments))

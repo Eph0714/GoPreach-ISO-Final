@@ -91,7 +91,7 @@ class HouseholderPlaceFilterTest {
     fun allFiltersWorkTogether() {
         val f = HouseholderRecordFilter(
             filterBy = PlaceFilterBy.BARANGAY, assigned = assigned, province = "Nueva Vizcaya", municipality = "Solano", barangay = "Quirino",
-            stage = PipelineStage.BIBLE_STUDY, publisherId = "pub2",
+            stages = setOf(PipelineStage.BIBLE_STUDY), publisherId = "pub2",
         )
         assertEquals(listOf("b"), ids(f))
         assertEquals(emptyList<String>(), ids(f.copy(publisherId = "pub1")))

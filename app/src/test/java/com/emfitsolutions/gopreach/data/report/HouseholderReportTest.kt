@@ -161,7 +161,7 @@ class HouseholderReportTest {
     @Test
     fun filtersNarrowByStatusPlaceVisitsAndPublisher() {
         fun ids(f: HouseholderRecordFilter) = entries.filter { f.matches(it, now) }.map { it.person.id }.toSet()
-        assertEquals(setOf("b", "d"), ids(HouseholderRecordFilter(stage = PipelineStage.SEARCHING)))
+        assertEquals(setOf("b", "d"), ids(HouseholderRecordFilter(stages = setOf(PipelineStage.SEARCHING))))
         assertEquals(setOf("a", "d", "e"), ids(HouseholderRecordFilter(municipality = "solano")))
         assertEquals(setOf("e"), ids(HouseholderRecordFilter(barangay = "ROXAS")))
         assertEquals(setOf("a", "e"), ids(HouseholderRecordFilter(visitRecords = VisitRecordsFilter.WITH)))
@@ -170,16 +170,29 @@ class HouseholderReportTest {
         assertEquals(setOf("e"), ids(HouseholderRecordFilter(lastVisit = LastVisitFilter.OVER_90)))
         assertEquals(setOf("d", "e"), ids(HouseholderRecordFilter(publisherId = "pub2")))
         assertEquals(setOf("a"), ids(HouseholderRecordFilter(query = "juan")))
-        val f = HouseholderRecordFilter(stage = PipelineStage.SEARCHING, publisherId = "pub2")
+        val f = HouseholderRecordFilter(stages = setOf(PipelineStage.SEARCHING), publisherId = "pub2")
         assertEquals("Status: Searching · Assigned Publisher: Bea Santos", f.describe(names))
         assertEquals("None", HouseholderRecordFilter().describe(names))
         assertEquals(listOf("d"), report(HouseholderExportScope.FILTERED, filter = f, group = true).entries.map { it.person.id })
+
+        // Several statuses at once, and a custom "last visited between" range (both days included); they combine.
+        val both = HouseholderRecordFilter(stages = setOf(PipelineStage.RETURN_VISIT, PipelineStage.SEARCHING))
+        assertEquals(entries.filter { it.person.pipelineStage in both.stages }.map { it.person.id }.toSet(), ids(both))
+        assertTrue(ids(both).isNotEmpty())
+        assertEquals("Status: Searching, Return Visit", both.describe(names))
+        val visited = entries.mapNotNull { it.lastVisitDate }
+        val range = HouseholderRecordFilter(visitedFrom = visited.min(), visitedTo = visited.min())
+        assertEquals(entries.filter { it.lastVisitDate == visited.min() }.map { it.person.id }.toSet(), ids(range))
+        assertTrue("never visited is outside any range", entries.filter { it.lastVisitDate == null }.none { range.matches(it, now) })
+        assertTrue(range.isActive)
+        assertTrue(range.describe(names).startsWith("Last Visited: "))
+        assertEquals(HouseholderRecordFilter(), range.cleared())
     }
 
     @Test
     fun filterTextIsPrintedOnlyOnAFilteredReport() {
         assertNull(report().filterText)
-        assertEquals("Status: Searching", report(HouseholderExportScope.FILTERED, filter = HouseholderRecordFilter(stage = PipelineStage.SEARCHING)).filterText)
+        assertEquals("Status: Searching", report(HouseholderExportScope.FILTERED, filter = HouseholderRecordFilter(stages = setOf(PipelineStage.SEARCHING))).filterText)
     }
 
     @Test
@@ -222,7 +235,7 @@ class HouseholderReportTest {
         assertEquals("All", recordStatusFilter(own))
         val group = report(group = true)
         assertEquals("FS Group 1", recordOwner(group))
-        val rv = report(scope = HouseholderExportScope.FILTERED, filter = HouseholderRecordFilter(stage = PipelineStage.RETURN_VISIT))
+        val rv = report(scope = HouseholderExportScope.FILTERED, filter = HouseholderRecordFilter(stages = setOf(PipelineStage.RETURN_VISIT)))
         assertEquals("Return Visit", recordStatusFilter(rv))
         assertEquals(listOf("Record Name", "Assigned Publisher", "Last Visited By", "Last Visit", "Remarks", "Coordinates"), recordTableColumns)
     }

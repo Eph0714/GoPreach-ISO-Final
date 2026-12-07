@@ -554,7 +554,7 @@ private fun PipelineListScreen(
             mode = exportMode,
             onClose = { showHouseholderReport = false },
             initialScope = com.emfitsolutions.gopreach.data.report.HouseholderExportScope.FILTERED,
-            initialFilter = com.emfitsolutions.gopreach.data.report.HouseholderRecordFilter(stage = stage.takeIf { it in PipelineStage.ministry }),
+            initialFilter = com.emfitsolutions.gopreach.data.report.HouseholderRecordFilter(stages = setOfNotNull(stage.takeIf { it in PipelineStage.ministry })),
         )
     }
 

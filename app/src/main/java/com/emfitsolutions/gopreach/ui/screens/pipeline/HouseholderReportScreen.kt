@@ -172,7 +172,10 @@ fun HouseholderReportScreen(
 
     val stateFlow = remember(currentPersonId, mode, congregationId) { viewModel.state(currentPersonId, mode, congregationId) }
     val state by stateFlow.collectAsStateWithLifecycle(initialValue = HouseholderRecordsState(HouseholderRecordAccess.own(currentPersonId)))
-    val isGroup = state.access.isGroup
+    // FS Group or Congregation: records of several publishers.
+    val isGroup = state.access.isShared
+    val isCongregation = state.access.isCongregation
+    val sharedName = if (isCongregation) state.congregationName ?: "your congregation" else state.groupName ?: "your FS Group"
 
     var exportScope by remember { mutableStateOf(initialScope) }
     var selectedHouseholders by remember { mutableStateOf(initialHouseholderIds) }
@@ -209,6 +212,7 @@ fun HouseholderReportScreen(
         congregationName = state.congregationName,
         groupName = state.groupName,
         groupReport = isGroup,
+        congregationReport = isCongregation,
         filterText = filter.describe(state.names),
         generatedById = currentPersonId,
         publisherInfo = state.publisherInfo,
@@ -283,7 +287,7 @@ fun HouseholderReportScreen(
                         Column {
                             Text("Export Householder Records", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                if (isGroup) "${state.groupName ?: "FS Group"} · ${state.access.officerLabel}" else "My records only",
+                                if (isCongregation) "${state.congregationName ?: "Congregation"} · every FS Group" else if (isGroup) "${state.groupName ?: "FS Group"} · ${state.access.officerLabel}" else "My records only",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -334,8 +338,8 @@ fun HouseholderReportScreen(
                     Card {
                         HouseholderExportScope.entries.filter { isGroup || !it.groupOnly }.forEach { s ->
                             val hint = when (s) {
-                                HouseholderExportScope.ALL -> if (isGroup) "Every householder of ${state.groupName ?: "your FS Group"} (${plural(state.entries.size, "record")})" else "All your householders (${plural(state.entries.size, "record")})"
-                                HouseholderExportScope.SELECTED_PUBLISHERS -> "One or more publishers of your FS Group"
+                                HouseholderExportScope.ALL -> if (isGroup) "Every householder of $sharedName (${plural(state.entries.size, "record")})" else "All your householders (${plural(state.entries.size, "record")})"
+                                HouseholderExportScope.SELECTED_PUBLISHERS -> if (isCongregation) "One or more publishers of the congregation" else "One or more publishers of your FS Group"
                                 HouseholderExportScope.SELECTED_HOUSEHOLDERS -> "Only the householders you tick"
                                 HouseholderExportScope.FILTERED -> "Only the householders matching the filters"
                             }

@@ -2,7 +2,6 @@ package com.emfitsolutions.gopreach.ui.screens.householders
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,23 +19,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,9 +72,6 @@ import com.emfitsolutions.gopreach.data.report.HouseholderReportEntry
 import com.emfitsolutions.gopreach.data.report.HouseholderReportSort
 import com.emfitsolutions.gopreach.data.report.NOT_RECORDED
 import com.emfitsolutions.gopreach.data.report.StatusCounts
-import com.emfitsolutions.gopreach.ui.components.SyncStatusIndicator
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Checkbox
 import com.emfitsolutions.gopreach.data.report.comparator
 import com.emfitsolutions.gopreach.data.report.householderReportFields
 import com.emfitsolutions.gopreach.data.report.reportName
@@ -75,6 +79,7 @@ import com.emfitsolutions.gopreach.data.report.visitHeading
 import com.emfitsolutions.gopreach.data.report.visitReportFields
 import com.emfitsolutions.gopreach.domain.HouseholderRecordAccess
 import com.emfitsolutions.gopreach.ui.components.Scaffold
+import com.emfitsolutions.gopreach.ui.components.SyncStatusIndicator
 import com.emfitsolutions.gopreach.ui.screens.pipeline.FullScreenDialogWindow
 import com.emfitsolutions.gopreach.ui.screens.pipeline.HouseholderReportScreen
 import kotlinx.coroutines.flow.catch
@@ -88,11 +93,24 @@ private data class ExportRequest(
     val filter: HouseholderRecordFilter = HouseholderRecordFilter(),
 )
 
+/** The short label of a view on the View Records buttons. */
+private fun HouseholderRecordAccess.Mode.shortLabel(): String = when (this) {
+    HouseholderRecordAccess.Mode.OWN -> "My Records"
+    HouseholderRecordAccess.Mode.GROUP -> "FS Group"
+    HouseholderRecordAccess.Mode.CONGREGATION -> "Congregation"
+}
+
 /**
- * "My Householder Records" ([HouseholderRecordAccess.Mode.OWN]: a publisher's own Searching, Return Visit and Bible
- * Study records) and "Group Householder Records" ([HouseholderRecordAccess.Mode.GROUP]: the FS Group of its Overseer,
- * Servant or Assistant, publisher by publisher). Read-only: records are viewed, searched, filtered, selected and
- * exported here, and edited only where they always were (the Ministry tab).
+ * Householder Records, in three views (View Records):
+ *  - My House Holder Records ([HouseholderRecordAccess.Mode.OWN]): the person's own Searching, Return Visit and Bible
+ *    Study records;
+ *  - FS Group House Holder Records ([HouseholderRecordAccess.Mode.GROUP]): the FS Group of its Overseer, Servant or
+ *    Assistant, publisher by publisher;
+ *  - Congregation House Holder Records ([HouseholderRecordAccess.Mode.CONGREGATION]): every assigned record of the
+ *    congregation, for the Admin, Coordinator Elder, Service Overseer, Secretary and the Super Admin.
+ * Only the views the person may have are offered, and the access is worked out again from the live roles each time.
+ * Read-only: records are viewed, searched, filtered, selected and exported here, and edited only where they always were
+ * (the Ministry tab). The page is laid out top to bottom: View Records, Summary, Publishers, Search and Filters, the list.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -104,14 +122,19 @@ fun HouseholderRecordsScreen(
     viewModel: HouseholderRecordsViewModel = koinViewModel(),
 ) {
     LaunchedEffect(Unit) { viewModel.startVisitSync().catch { }.collect { } }
-    val stateFlow = remember(currentPersonId, mode, congregationId) { viewModel.state(currentPersonId, mode, congregationId) }
+    var view by rememberSaveable(mode) { mutableStateOf(mode) }
+    val stateFlow = remember(currentPersonId, view, congregationId) { viewModel.state(currentPersonId, view, congregationId) }
     val state by stateFlow.collectAsStateWithLifecycle(initialValue = HouseholderRecordsState(HouseholderRecordAccess.own(currentPersonId)))
-    val wantsGroup = mode == HouseholderRecordAccess.Mode.GROUP
-    val isGroup = state.access.isGroup
+    // Records of several publishers: the FS Group or the whole congregation.
+    val shared = state.access.isShared
+    val isCongregation = state.access.isCongregation
+    // The view asked for is not this person's (a stale entry point): say so instead of showing other records.
+    val unavailable = state.loaded && state.access.mode != view
 
     var filter by remember { mutableStateOf(HouseholderRecordFilter()) }
     var selected by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
+    var showPublishers by rememberSaveable(view) { mutableStateOf(view == HouseholderRecordAccess.Mode.GROUP) }
     var open by remember { mutableStateOf<HouseholderReportEntry?>(null) }
     var openAtHistory by remember { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(HouseholderReportSort.STATUS) }
@@ -119,28 +142,33 @@ fun HouseholderRecordsScreen(
     LaunchedEffect(state.assigned) { filter = filter.copy(assigned = state.assigned) }
     var export by remember { mutableStateOf<ExportRequest?>(null) }
 
+    // A chosen publisher and the ticked records belong to the view they were chosen in.
+    LaunchedEffect(view) { filter = filter.copy(publisherId = null); selected = emptySet() }
     // A record that left this person's access (moved, deleted, a publisher transferred) is no longer selected.
     LaunchedEffect(state.authorizedIds) { if (state.loaded) selected = selected.filter { it in state.authorizedIds }.toSet() }
+    LaunchedEffect(shared) { if (!shared && sort.groupOnly) sort = HouseholderReportSort.STATUS }
 
     val now = System.currentTimeMillis()
-    val order = remember(isGroup, sort) {
-        if (isGroup && sort == HouseholderReportSort.STATUS) compareBy<HouseholderReportEntry> { it.assignedPublisher.lowercase() }.then(sort.comparator())
+    val order = remember(shared, sort) {
+        if (shared && sort == HouseholderReportSort.STATUS) compareBy<HouseholderReportEntry> { it.assignedPublisher.lowercase() }.then(sort.comparator())
         else sort.comparator()
     }
     val shown = state.entries.filter { filter.matches(it, now) }.sortedWith(order)
     val shownIds = shown.map { it.person.id }.toSet()
     // The summary is always of the records shown now: it follows every filter and search.
     val shownCounts = StatusCounts.of(shown.map { it.person })
-    val title = if (wantsGroup) "Group Householder Records" else "My Householder Records"
+    val filterCount = activeFilterCount(filter)
+    val placeName = if (isCongregation) state.congregationName ?: "Congregation" else state.groupName ?: "FS Group"
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(view.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val sub = when {
-                            isGroup -> "${state.groupName ?: "FS Group"} · ${state.access.officerLabel}"
+                            isCongregation -> "$placeName · every FS Group"
+                            shared -> "$placeName · ${state.access.officerLabel}"
                             state.generatedBy.isNotBlank() -> state.generatedBy
                             else -> null
                         }
@@ -148,15 +176,11 @@ fun HouseholderRecordsScreen(
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
-                actions = {
-                    IconButton(onClick = { export = ExportRequest(HouseholderExportScope.ALL) }, enabled = state.entries.isNotEmpty()) {
-                        Icon(Icons.Rounded.FileDownload, contentDescription = "Export")
-                    }
-                },
             )
         },
         bottomBar = {
-            if (state.entries.isNotEmpty()) Surface(tonalElevation = 3.dp) {
+            // The one Export button: the ticked records, else the filtered ones, else all of this view.
+            if (state.entries.isNotEmpty() && !unavailable) Surface(tonalElevation = 3.dp) {
                 Row(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -173,27 +197,46 @@ fun HouseholderRecordsScreen(
                         }
                     }) {
                         Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                        Text(when { selected.isNotEmpty() -> "Export Selected"; filter.isActive -> "Export Filtered"; else -> "Export" })
+                        Text(when { selected.isNotEmpty() -> "Export Selected"; filter.isActive -> "Export Filtered"; else -> "Export / Print" })
                     }
                 }
             }
         },
     ) { padding ->
-        if (state.loaded && wantsGroup && !isGroup) {
-            Column(Modifier.fillMaxSize().padding(padding).padding(24.dp)) {
-                Text(
-                    "Group Householder Records is for the Group Overseer, Group Servant and Group Assistant of an FS Group. " +
-                        "Your own records are in My Householder Records.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            return@Scaffold
-        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            // 1. View Records: only the views this person may have.
+            if (state.available.size > 1 || unavailable) item {
+                SectionLabel("View Records")
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val views = (state.available + listOfNotNull(view.takeIf { it !in state.available })).distinct()
+                    views.forEachIndexed { i, m ->
+                        SegmentedButton(
+                            selected = view == m,
+                            onClick = { view = m },
+                            shape = SegmentedButtonDefaults.itemShape(i, views.size),
+                        ) { Text(m.shortLabel(), maxLines = 1) }
+                    }
+                }
+            }
+
+            if (unavailable) {
+                item {
+                    Text(
+                        when (view) {
+                            HouseholderRecordAccess.Mode.GROUP -> "FS Group House Holder Records is for the Group Overseer, Group Servant and Group Assistant of an FS Group. "
+                            HouseholderRecordAccess.Mode.CONGREGATION -> "Congregation House Holder Records is for the Admin, Coordinator Elder, Service Overseer and Secretary of the congregation. "
+                            HouseholderRecordAccess.Mode.OWN -> ""
+                        } + "Your own records are under My Records.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp),
+                    )
+                }
+                return@LazyColumn
+            }
+
             if (!state.loaded) item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(16.dp)) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp)); Text("Loading householder records…")
@@ -201,11 +244,11 @@ fun HouseholderRecordsScreen(
             }
 
             // Online / offline: offline, the records saved on this device are shown, filtered and exported.
-            item { SyncStatusIndicator(Modifier.padding(start = 4.dp, bottom = 4.dp)) }
+            item { SyncStatusIndicator(Modifier.padding(start = 4.dp)) }
 
-            // Summary of the records shown (follows every filter and search)
+            // 2. Summary of the records shown (follows every filter and search).
             item {
-                SectionLabel(if (filter.isActive) "Summary of filtered records" else if (isGroup) "${state.groupName ?: "FS Group"} summary" else "Summary")
+                SectionLabel(if (filter.isActive) "Summary of filtered records" else if (shared) "$placeName summary" else "Summary")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SummaryCard("Total Householders", shownCounts.total, MaterialTheme.colorScheme.primary)
                     SummaryCard("Searching", shownCounts[PipelineStage.SEARCHING], stageColor(PipelineStage.SEARCHING))
@@ -213,13 +256,16 @@ fun HouseholderRecordsScreen(
                     SummaryCard("Bible Studies", shownCounts[PipelineStage.BIBLE_STUDY], stageColor(PipelineStage.BIBLE_STUDY))
                     SummaryCard("Recorded Visits", shown.sumOf { it.visitCount }, MaterialTheme.colorScheme.secondary)
                 }
-                Spacer(Modifier.height(8.dp))
             }
 
-            // FS Group: per-publisher table; a row shows that publisher's records.
-            if (isGroup) {
-                item {
-                    SectionLabel("Publishers")
+            // 3. Publishers (FS Group / Congregation): folds away; a row shows that publisher's records.
+            if (shared) item {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { showPublishers = !showPublishers }) {
+                    SectionLabel("Publishers (${state.publishers.size})", Modifier.weight(1f))
+                    Text(if (showPublishers) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(if (showPublishers) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                }
+                if (showPublishers) {
                     PublisherTable(
                         rows = state.publishers,
                         selectedId = filter.publisherId,
@@ -228,50 +274,70 @@ fun HouseholderRecordsScreen(
                     )
                     Text(
                         "Tap a publisher to show only their records; tap again to show everyone.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                     )
                 }
             }
 
-            // Search and filters
+            // 4. Search and filters, in one card: search, then Filters and Sort side by side, then the filter boxes.
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel("Records", Modifier.weight(1f))
-                    TextButton(onClick = { showFilters = !showFilters }) {
-                        Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                        Text(if (showFilters) "Hide filters" else if (filter.isActive) "Filters (on)" else "Filters")
+                SectionLabel("Search and Filters")
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HouseholderSearchField(filter.query) { filter = filter.copy(query = it) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val filtersButton: @Composable () -> Unit = {
+                                BadgedBox(badge = { if (filterCount > 0) Badge { Text("$filterCount") } }) {
+                                    Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (showFilters) "Hide Filters" else "Filters", maxLines = 1)
+                            }
+                            if (showFilters || filterCount > 0) FilledTonalButton(onClick = { showFilters = !showFilters }, modifier = Modifier.weight(1f)) { filtersButton() }
+                            else OutlinedButton(onClick = { showFilters = true }, modifier = Modifier.weight(1f)) { filtersButton() }
+                            SortDropdown(sort, { sort = it }, groupReport = shared, Modifier.weight(1f))
+                        }
+                        if (showFilters) {
+                            HouseholderFilterPanel(filter, { filter = it }, state.entries, if (shared) state.publishers else null, showSearch = false)
+                        } else if (filter.isActive) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    filter.describe(state.names), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { filter = filter.cleared() }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Reset Filters")
+                                }
+                            }
+                        }
                     }
-                }
-                if (showFilters) {
-                    HouseholderFilterPanel(filter, { filter = it }, state.entries, if (isGroup) state.publishers else null, sort = sort, onSort = { sort = it })
-                } else {
-                    HouseholderSearchField(filter.query) { filter = filter.copy(query = it) }
-                    if (filter.isActive) TextButton(onClick = { filter = filter.cleared() }) { Text("Clear All Filters") }
                 }
             }
 
-            // Selection
+            // 5. Records: select all, then the list.
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                     val all = shown.isNotEmpty() && selected.containsAll(shownIds)
                     Checkbox(checked = all, enabled = shown.isNotEmpty(), onCheckedChange = { v -> selected = if (v) selected + shownIds else selected - shownIds })
-                    Text("Select All Records (${shown.size})", modifier = Modifier.weight(1f).clickable(enabled = shown.isNotEmpty()) { selected = if (all) selected - shownIds else selected + shownIds })
+                    Column(Modifier.weight(1f).clickable(enabled = shown.isNotEmpty()) { selected = if (all) selected - shownIds else selected + shownIds }) {
+                        Text("Select All Records (${shown.size})")
+                        Text(
+                            "${plural(shown.size, "record")} shown · ${selected.size} selected",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (selected.isNotEmpty()) TextButton(onClick = { selected = emptySet() }) {
                         Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Clear")
                     }
                 }
-                Text(
-                    "${plural(shown.size, "record")} shown · ${selected.size} selected",
-                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                )
             }
 
             if (state.loaded && shown.isEmpty()) item {
                 Text(
-                    if (state.entries.isEmpty()) {
-                        if (isGroup) "No Searching, Return Visit or Bible Study records are assigned to the publishers of this FS Group yet."
-                        else "No Searching, Return Visit or Bible Study records are assigned to you yet."
+                    if (state.entries.isEmpty()) when {
+                        isCongregation -> "No Searching, Return Visit or Bible Study records are assigned in this congregation yet."
+                        shared -> "No Searching, Return Visit or Bible Study records are assigned to the publishers of this FS Group yet."
+                        else -> "No Searching, Return Visit or Bible Study records are assigned to you yet."
                     } else "No records match the search or filters.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp),
                 )
@@ -280,7 +346,7 @@ fun HouseholderRecordsScreen(
             items(shown, key = { it.person.id }) { e ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     HouseholderTile(
-                        e, showPublisher = isGroup, selected = e.person.id in selected,
+                        e, showPublisher = shared, selected = e.person.id in selected,
                         onSelect = { v -> selected = if (v) selected + e.person.id else selected - e.person.id },
                         onOpen = { openAtHistory = false; open = e },
                         onHistory = { openAtHistory = true; open = e },
@@ -306,7 +372,7 @@ fun HouseholderRecordsScreen(
         HouseholderReportScreen(
             currentPersonId = currentPersonId,
             congregationId = congregationId,
-            mode = if (isGroup) HouseholderRecordAccess.Mode.GROUP else HouseholderRecordAccess.Mode.OWN,
+            mode = state.access.mode,
             onClose = { export = null },
             initialScope = req.scope,
             initialHouseholderIds = req.householderIds,

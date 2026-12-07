@@ -1021,11 +1021,14 @@ fun GoPreachNavGraph(
         }
         composable(Destinations.GROUP_HOUSEHOLDER_RECORDS) {
             val recordsCaps = androidx.compose.runtime.remember(session.person, session.roleAssignments, session.grant, session.groups) { com.emfitsolutions.gopreach.ui.components.AdminCapabilities.of(session) }
-            if (!recordsCaps.isGroupOfficer) { NoAccessScreen(onBack = { navController.popBackStack() }); return@composable }
+            // An FS Group officer opens on their group; a congregation-wide role (Admin, Coordinator Elder, Service Overseer,
+            // Secretary) on the whole congregation. The screen re-checks the access itself and offers the other views allowed.
+            if (!recordsCaps.isGroupOfficer && !recordsCaps.canReadAllSnapshots) { NoAccessScreen(onBack = { navController.popBackStack() }); return@composable }
             com.emfitsolutions.gopreach.ui.screens.householders.HouseholderRecordsScreen(
                 currentPersonId = currentPersonId,
                 congregationId = ownPublisherAssignment?.congregationId ?: ownCongregationId ?: ownGroupAssignment?.congregationId,
-                mode = com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.GROUP,
+                mode = if (recordsCaps.isGroupOfficer) com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.GROUP
+                else com.emfitsolutions.gopreach.domain.HouseholderRecordAccess.Mode.CONGREGATION,
                 onBack = { navController.popBackStack() },
             )
         }

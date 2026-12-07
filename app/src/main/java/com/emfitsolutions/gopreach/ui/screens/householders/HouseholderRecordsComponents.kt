@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,9 +23,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Surface
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -69,7 +77,9 @@ import com.emfitsolutions.gopreach.data.report.reportLabel
 import com.emfitsolutions.gopreach.data.report.reportName
 import com.emfitsolutions.gopreach.data.report.reportStages
 import com.emfitsolutions.gopreach.data.report.statusFilterLabel
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 internal fun stageColor(stage: PipelineStage) = Color(HouseholderReportPdf.statusColor(stage))
 
@@ -270,97 +280,209 @@ internal fun HouseholderFilterPanel(
     val people = entries.map { it.person }
     val hasTerritory = filter.assigned.isNotEmpty()
     val territory = if (hasTerritory) filter.territory else TerritoryScope.ALL
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showSearch) HouseholderSearchField(filter.query) { onChange(filter.copy(query = it)) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SearchableDropdown(
-                "Filter By", filter.filterBy.takeIf { it != PlaceFilterBy.ALL }?.name, PlaceFilterBy.ALL.label,
-                PlaceFilterBy.entries.drop(1).map { it.name to it.label },
-                { k -> onChange(filter.copy(filterBy = k?.let { PlaceFilterBy.valueOf(it) } ?: PlaceFilterBy.ALL, province = null, municipality = null, barangay = null)) },
-                Modifier.weight(1f),
-            )
-            if (filter.filterBy != PlaceFilterBy.ALL && hasTerritory) {
-                SearchableDropdown(
-                    "Territory Scope", filter.territory.takeIf { it != TerritoryScope.ASSIGNED }?.name, TerritoryScope.ASSIGNED.label,
-                    listOf(TerritoryScope.ALL.name to TerritoryScope.ALL.label),
-                    { k -> onChange(filter.copy(territory = if (k == null) TerritoryScope.ASSIGNED else TerritoryScope.ALL, province = null, municipality = null, barangay = null)) },
-                    Modifier.weight(1f),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-        }
-        if (filter.filterBy != PlaceFilterBy.ALL) {
-            val municipalities = municipalityOptions(filter.assigned, people, territory)
-            val selectedMunicipality = municipalities.firstOrNull { filter.municipality != null && samePlaceOption(it, filter.province, filter.municipality, null) }
+
+        // 1. Where: Province → Municipality → Barangay.
+        FilterGroup("Location") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SearchableDropdown(
-                    "Municipality", selectedMunicipality?.key, "All Municipalities", municipalities.map { it.key to it.label },
-                    { k ->
-                        val o = municipalities.firstOrNull { it.key == k }
-                        onChange(filter.copy(province = o?.province?.takeIf { it.isNotBlank() }, municipality = o?.municipality, barangay = null))
-                    },
+                    "Filter By", filter.filterBy.takeIf { it != PlaceFilterBy.ALL }?.name, PlaceFilterBy.ALL.label,
+                    PlaceFilterBy.entries.drop(1).map { it.name to it.label },
+                    { k -> onChange(filter.copy(filterBy = k?.let { PlaceFilterBy.valueOf(it) } ?: PlaceFilterBy.ALL, province = null, municipality = null, barangay = null)) },
                     Modifier.weight(1f),
                 )
-                if (filter.filterBy == PlaceFilterBy.BARANGAY) {
-                    val barangays = barangayOptions(filter.assigned, people, territory, selectedMunicipality)
-                    val selectedBarangay = barangays.firstOrNull { filter.barangay != null && samePlaceOption(it, filter.province, filter.municipality ?: it.municipality, filter.barangay) }
+                if (filter.filterBy != PlaceFilterBy.ALL && hasTerritory) {
                     SearchableDropdown(
-                        "Barangay", selectedBarangay?.key, "All Barangays", barangays.map { it.key to it.label },
-                        { k ->
-                            val o = barangays.firstOrNull { it.key == k }
-                            onChange(
-                                if (o == null) filter.copy(province = selectedMunicipality?.province?.takeIf { it.isNotBlank() }, municipality = selectedMunicipality?.municipality, barangay = null)
-                                else filter.copy(province = o.province.takeIf { it.isNotBlank() }, municipality = o.municipality, barangay = o.barangay),
-                            )
-                        },
+                        "Territory Scope", filter.territory.takeIf { it != TerritoryScope.ASSIGNED }?.name, TerritoryScope.ASSIGNED.label,
+                        listOf(TerritoryScope.ALL.name to TerritoryScope.ALL.label),
+                        { k -> onChange(filter.copy(territory = if (k == null) TerritoryScope.ASSIGNED else TerritoryScope.ALL, province = null, municipality = null, barangay = null)) },
                         Modifier.weight(1f),
                     )
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
             }
-            if (!hasTerritory) Text(
-                "No territory is assigned to your FS Group, so the places of your records are listed.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val withSort = sort != null && onSort != null
-        if (publishers != null || withSort) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (publishers != null) PublisherDropdown(filter, onChange, publishers, Modifier.weight(1f))
-                if (withSort) SortDropdown(sort!!, onSort!!, groupReport = publishers != null, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-            }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (listOf<PipelineStage?>(null) + reportStages).forEach { s ->
-                val count = if (s == null) entries.size else entries.count { it.person.pipelineStage == s }
-                FilterChip(
-                    selected = filter.stage == s,
-                    onClick = { onChange(filter.copy(stage = s)) },
-                    label = { Text(if (s == null) "All Statuses ($count)" else "${statusFilterLabel(s)} ($count)") },
-                    leadingIcon = if (s == null) null else ({ Box(Modifier.size(10.dp).background(stageColor(s), RoundedCornerShape(5.dp))) }),
+            if (filter.filterBy != PlaceFilterBy.ALL) {
+                val municipalities = municipalityOptions(filter.assigned, people, territory)
+                val selectedMunicipality = municipalities.firstOrNull { filter.municipality != null && samePlaceOption(it, filter.province, filter.municipality, null) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SearchableDropdown(
+                        "Municipality", selectedMunicipality?.key, "All Municipalities", municipalities.map { it.key to it.label },
+                        { k ->
+                            val o = municipalities.firstOrNull { it.key == k }
+                            onChange(filter.copy(province = o?.province?.takeIf { it.isNotBlank() }, municipality = o?.municipality, barangay = null))
+                        },
+                        Modifier.weight(1f),
+                    )
+                    if (filter.filterBy == PlaceFilterBy.BARANGAY) {
+                        val barangays = barangayOptions(filter.assigned, people, territory, selectedMunicipality)
+                        val selectedBarangay = barangays.firstOrNull { filter.barangay != null && samePlaceOption(it, filter.province, filter.municipality ?: it.municipality, filter.barangay) }
+                        SearchableDropdown(
+                            "Barangay", selectedBarangay?.key, "All Barangays", barangays.map { it.key to it.label },
+                            { k ->
+                                val o = barangays.firstOrNull { it.key == k }
+                                onChange(
+                                    if (o == null) filter.copy(province = selectedMunicipality?.province?.takeIf { it.isNotBlank() }, municipality = selectedMunicipality?.municipality, barangay = null)
+                                    else filter.copy(province = o.province.takeIf { it.isNotBlank() }, municipality = o.municipality, barangay = o.barangay),
+                                )
+                            },
+                            Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (!hasTerritory) Text(
+                    "No territory is assigned to your FS Group, so the places of your records are listed.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OptionDropdown(
-                "Last Visit Date", filter.lastVisit.takeIf { it != LastVisitFilter.ANY }?.label,
-                LastVisitFilter.entries.drop(1).map { it.label },
-                { v -> onChange(filter.copy(lastVisit = LastVisitFilter.entries.firstOrNull { it.label == v } ?: LastVisitFilter.ANY)) },
-                Modifier.weight(1f),
-            )
-            OptionDropdown(
-                "Visit Records", filter.visitRecords.takeIf { it != VisitRecordsFilter.ANY }?.label,
-                VisitRecordsFilter.entries.drop(1).map { it.label },
-                { v -> onChange(filter.copy(visitRecords = VisitRecordsFilter.entries.firstOrNull { it.label == v } ?: VisitRecordsFilter.ANY)) },
-                Modifier.weight(1f),
-            )
+
+        // 2. Status: one or more.
+        FilterGroup("Status (choose one or more)") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = filter.stages.isEmpty(),
+                    onClick = { onChange(filter.copy(stages = emptySet())) },
+                    label = { Text("All Statuses (${entries.size})") },
+                )
+                reportStages.forEach { s ->
+                    val count = entries.count { it.person.pipelineStage == s }
+                    FilterChip(
+                        selected = s in filter.stages,
+                        onClick = { onChange(filter.copy(stages = if (s in filter.stages) filter.stages - s else filter.stages + s)) },
+                        label = { Text("${statusFilterLabel(s)} ($count)") },
+                        leadingIcon = { Box(Modifier.size(10.dp).background(stageColor(s), RoundedCornerShape(5.dp))) },
+                    )
+                }
+            }
         }
-        if (filter.isActive) TextButton(onClick = { onChange(filter.cleared()) }) {
-            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Clear All Filters")
+
+        // 3. Whose records, and their order.
+        val withSort = sort != null && onSort != null
+        if (publishers != null || withSort) {
+            FilterGroup(if (publishers != null && withSort) "Publisher and Order" else if (publishers != null) "Publisher" else "Order") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (publishers != null) PublisherDropdown(filter, onChange, publishers, Modifier.weight(1f))
+                    if (withSort) SortDropdown(sort!!, onSort!!, groupReport = publishers != null, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+
+        // 4. Visits: how long ago, whether any, or a date range.
+        FilterGroup("Visits") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OptionDropdown(
+                    "Last Visit Date", filter.lastVisit.takeIf { it != LastVisitFilter.ANY }?.label,
+                    LastVisitFilter.entries.drop(1).map { it.label },
+                    { v -> onChange(filter.copy(lastVisit = LastVisitFilter.entries.firstOrNull { it.label == v } ?: LastVisitFilter.ANY)) },
+                    Modifier.weight(1f),
+                )
+                OptionDropdown(
+                    "Visit Records", filter.visitRecords.takeIf { it != VisitRecordsFilter.ANY }?.label,
+                    VisitRecordsFilter.entries.drop(1).map { it.label },
+                    { v -> onChange(filter.copy(visitRecords = VisitRecordsFilter.entries.firstOrNull { it.label == v } ?: VisitRecordsFilter.ANY)) },
+                    Modifier.weight(1f),
+                )
+            }
+            VisitRangeField(filter, onChange)
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            OutlinedButton(onClick = { onChange(filter.cleared()) }, enabled = filter.isActive) {
+                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Reset Filters")
+            }
         }
     }
+}
+
+/** How many kinds of filter are on (the search box is not counted: it shows itself). */
+internal fun activeFilterCount(f: HouseholderRecordFilter): Int = listOf(
+    f.stages.isNotEmpty(),
+    f.filterBy != PlaceFilterBy.ALL || f.province != null || f.municipality != null || f.barangay != null,
+    f.publisherId != null,
+    f.lastVisit != LastVisitFilter.ANY,
+    f.visitRecords != VisitRecordsFilter.ANY,
+    f.visitedFrom != null || f.visitedTo != null,
+).count { it }
+
+/** One titled box of the filter panel. */
+@Composable
+private fun FilterGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+/** "Last Visited Between": a custom date range (both days included); the × clears it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VisitRangeField(filter: HouseholderRecordFilter, onChange: (HouseholderRecordFilter) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val has = filter.visitedFrom != null || filter.visitedTo != null
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+            Icon(Icons.Rounded.DateRange, contentDescription = null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Last Visited Between", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(
+                    if (has) "${filter.visitedFrom?.let { formatReportDate(it) } ?: "…"} – ${filter.visitedTo?.let { formatReportDate(it) } ?: "…"}" else "Any date",
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (has) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+        if (has) IconButton(onClick = { onChange(filter.copy(visitedFrom = null, visitedTo = null)) }) { Icon(Icons.Rounded.Close, contentDescription = "Clear the date range") }
+    }
+    if (open) {
+        val state = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = filter.visitedFrom?.let(::utcMidnightOf),
+            initialSelectedEndDateMillis = filter.visitedTo?.let(::utcMidnightOf),
+        )
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(enabled = state.selectedStartDateMillis != null, onClick = {
+                    val start = state.selectedStartDateMillis
+                    val end = state.selectedEndDateMillis ?: start
+                    onChange(filter.copy(visitedFrom = start?.let { localDayBound(it, endOfDay = false) }, visitedTo = end?.let { localDayBound(it, endOfDay = true) }))
+                    open = false
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+        ) {
+            DateRangePicker(
+                state = state,
+                title = { Text("Last visited between", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** The picker's day (UTC midnight) of a local moment. */
+private fun utcMidnightOf(localMillis: Long): Long {
+    val local = Calendar.getInstance().apply { timeInMillis = localMillis }
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear(); set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
+    }.timeInMillis
+}
+
+/** The start (or the last millisecond) of the picker's day [utcMillis] on this phone's clock. */
+private fun localDayBound(utcMillis: Long, endOfDay: Boolean): Long {
+    val day = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+    val local = Calendar.getInstance().apply {
+        clear(); set(day.get(Calendar.YEAR), day.get(Calendar.MONTH), day.get(Calendar.DAY_OF_MONTH))
+    }
+    return if (endOfDay) local.timeInMillis + 86_400_000L - 1 else local.timeInMillis
 }
 
 private fun samePlaceOption(o: PlaceOption, province: String?, municipality: String?, barangay: String?): Boolean =

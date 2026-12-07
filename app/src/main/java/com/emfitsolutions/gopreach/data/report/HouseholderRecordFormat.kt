@@ -212,5 +212,6 @@ fun householderRecordsOf(d: HouseholderReportData): HhrReport {
     val sections = d.publishers
     val blocks = if (sections.isEmpty()) listOf(HhrBlock(d.generatedBy.uppercase(Locale.ROOT).ifBlank { "—" }, emptyList()))
     else sections.map { s -> HhrBlock(s.name.uppercase(Locale.ROOT), s.entries) }
-    return HhrReport(d.generatedAt, hhrGroupName(d.groupName), blocks, consolidated = blocks.size > 1, names = d.names)
+    val group = if (d.congregationReport) "All Field Service Groups" else hhrGroupName(d.groupName)
+    return HhrReport(d.generatedAt, group, blocks, consolidated = blocks.size > 1, names = d.names)
 }
