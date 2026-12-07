@@ -148,6 +148,9 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        // A smaller download: the native libraries (MapLibre, ML Kit OCR, SQLite) are compressed in the APK and
+        // unpacked once when the app is installed, instead of being stored uncompressed (about half their share).
+        jniLibs { useLegacyPackaging = true }
     }
 
     // Output "GoPreach.apk" instead of Gradle's default "app-release.apk" /
@@ -242,4 +245,12 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+// Phones only, in release: ARM. MapLibre, ML Kit OCR and SQLite also ship x86 / x86_64 libraries (emulators,
+// Chromebooks), about 54 MB that no phone uses. Debug builds keep every ABI, so an emulator still runs them.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll(listOf("lib/x86/**", "lib/x86_64/**"))
+    }
 }
