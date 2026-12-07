@@ -882,6 +882,14 @@
     "date": "2026-12-07",
     "notes": "Householder Records: View Records (My, FS Group and Congregation House Holder Records); filters grouped in clear sections with one Reset Filters; choose several statuses; Last Visited Between date range; Search, Filters and Sort together. MCT group officers now get their FS Group records.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.78",
+    "versionCode": 311,
+    "date": "2026-12-07",
+    "notes": "Smaller download: the installer is now about 28 MB instead of 108 MB. Nothing else changes; your records and settings stay as they are.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
