@@ -858,6 +858,14 @@
     "date": "2026-12-07",
     "notes": "Householder Records with Visit Records now prints the House Holder Record with Visit History: each publisher's Status and Congregation Role, every householder's details, a Date / Time / Visit Status / Remarks / Visited By table, visit count, Last Visited and a summary (Letter paper).",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.75",
+    "versionCode": 308,
+    "date": "2026-12-07",
+    "notes": "The Householder Records report with Visit Records now matches the House Holder Record with Visit History layout exactly: numbered householders, centred visit tables, dashed separators, '-----No Visit history-----' for householders without visits, and a right-aligned summary.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
