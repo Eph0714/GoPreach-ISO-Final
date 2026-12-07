@@ -874,6 +874,14 @@
     "date": "2026-12-07",
     "notes": "Householder Records with Complete Visit History: new report layout (header, a section per publisher, every householder detail, visit table with repeated header, summary, Page X of Y); Word export beside PDF and Excel; preview Full Screen and Close; clearer file names.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.77",
+    "versionCode": 310,
+    "date": "2026-12-07",
+    "notes": "Householder Records: View Records (My, FS Group and Congregation House Holder Records); filters grouped in clear sections with one Reset Filters; choose several statuses; Last Visited Between date range; Search, Filters and Sort together. MCT group officers now get their FS Group records.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
