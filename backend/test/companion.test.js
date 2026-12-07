@@ -175,6 +175,31 @@ test('me: an FS Group Overseer gets the role and the group\'s publishers (Group 
   assert.equal(wide.groupMembers, null);
 });
 
+test('a Group Assistant who never switched to a group role in GoPreach (no activeGroupId) still gets the FS Group scope', async () => {
+  // As on the live data: the slot is on the group record, the person's role assignment is a publisher one.
+  await put('people', 'ga0001', person('Group', 'Assistant'));
+  await put('people', 'mem301', person('Member', 'Three'));
+  await put('groups', 'g3', { name: 'FS GROUP 3', congregationId: 'congA', status: 'ACTIVE', assistantPersonId: 'ga0001' });
+  for (const pid of ['ga0001', 'mem301']) {
+    await put('roleAssignments', `ra_${pid}`, { personId: pid, congregationId: 'congA', roleType: 'PUBLISHER:AUXILIARY_PIONEER', status: 'ACTIVE', groupId: 'g3' });
+  }
+  await put('interestedPeople', 'hh_mem301', { name: 'LINA CRUZ', publisherPersonId: 'mem301', createdByPersonId: 'mem301', congregationId: 'congA', pipelineStage: 'BIBLE_STUDY' });
+  await store.createAccount('ga0001', await hashPassword('Assistant1'));
+  const ga = await login('ga0001', 'Assistant1');
+  const me = (await getJ('/v1/companion/me', ga.accessToken)).body;
+  assert.equal(me.scope.kind, 'group');
+  assert.equal(me.groupRole, 'ASSISTANT');
+  assert.equal(me.group, 'FS GROUP 3');
+  assert.deepEqual(me.groupMembers.map((m) => m.personId).sort(), ['ga0001', 'mem301']);
+  const pulled = (await getJ('/v1/companion/pull?since=0', ga.accessToken)).body.changes.map((c) => `${c.collection}:${c.id}`);
+  assert.ok(pulled.includes('interestedPeople:hh_mem301'), 'a member\'s record');
+  assert.ok(!pulled.includes('interestedPeople:hh_juan'), 'never another group\'s');
+  // An inactive group gives no scope.
+  await put('groups', 'g3', { name: 'FS GROUP 3', congregationId: 'congA', status: 'INACTIVE', assistantPersonId: 'ga0001' });
+  assert.equal((await getJ('/v1/companion/me', ga.accessToken)).body.scope.kind, 'own');
+  await put('groups', 'g3', { name: 'FS GROUP 3', congregationId: 'congA', status: 'ACTIVE', assistantPersonId: 'ga0001' });
+});
+
 test('me: the person\'s own FS Group territory (place names only), never another group\'s', async () => {
   await put('territoryAssignments', 'ta1', { congregationId: 'congA', groupId: 'g1', provinceId: 50, provinceName: 'Nueva Vizcaya', muncityId: 5012, muncityName: 'Solano' });
   await put('territoryAssignmentBarangays', 'tb1', { congregationId: 'congA', assignmentId: 'ta1', groupId: 'g1', provinceId: 50, muncityId: 5012, muncityName: 'Solano', barangayId: 501201, barangayName: 'Roxas' });

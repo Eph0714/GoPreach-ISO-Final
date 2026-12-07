@@ -114,11 +114,16 @@ export async function companionScope(store, get, actor) {
   let members = null;
   if (actor.isSuperAdmin) kind = 'all';
   else if (cong && isWide(actor, cong)) kind = 'congregation';
-  else if (cong && actor.groupId && (await isSlotHolder(actor, actor.groupId, cong, get))) {
-    kind = 'group';
-    members = await groupMembersOf(store, actor, cong);
+  let groupId = actor.groupId ?? null;
+  if (kind === 'own' && cong) {
+    const officerOf = await officerGroupOf(store, get, actor, cong);
+    if (officerOf) {
+      kind = 'group';
+      groupId = officerOf;
+      members = await groupMembersOf(store, { ...actor, groupId }, cong);
+    }
   }
-  const hash = sha256(JSON.stringify([kind, cong ?? null, actor.groupId ?? null, members ? [...members].sort() : null])).slice(0, 24);
+  const hash = sha256(JSON.stringify([kind, cong ?? null, groupId, members ? [...members].sort() : null])).slice(0, 24);
   const visible = (r) => {
     if (!r || r.pipelineStage === 'UNASSIGNED_HH') return false;
     const owner = r.publisherPersonId ?? '';
@@ -127,7 +132,22 @@ export async function companionScope(store, get, actor) {
     if (kind === 'group') return (r.congregationId ?? null) === cong && members.has(owner);
     return owner === actor.personId;
   };
-  return { kind, congregationId: cong ?? null, groupId: actor.groupId ?? null, members, hash, visible };
+  return { kind, congregationId: cong ?? null, groupId, members, hash, visible };
+}
+
+/**
+ * The FS Group whose Overseer, Servant or Assistant [actor] is, in their congregation, or null. The group record is the
+ * source of truth, as in GoPreach's Householder Records module (HouseholderRecordAccess.group): the slot counts whether or
+ * not the person has switched to a group role in GoPreach (people.activeGroupId is set only by that switch).
+ */
+export async function officerGroupOf(store, get, actor, cong) {
+  if (actor.groupId && (await isSlotHolder(actor, actor.groupId, cong, get))) return actor.groupId;
+  for (const g of await store.list('groups', cong)) {
+    const d = g.data ?? {};
+    if (d.status === 'INACTIVE' || d.congregationId !== cong) continue;
+    if ([d.overseerPersonId, d.servantPersonId, d.assistantPersonId].includes(actor.personId)) return g.id;
+  }
+  return null;
 }
 
 const VISITS_RE = /^interestedPeople\/([^/]+)\/visits$/;
@@ -308,7 +328,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       }
       if (actor.isSuperAdmin && !roles.includes('ADMIN:SUPER_ADMIN')) roles.push('ADMIN:SUPER_ADMIN');
       const grant = await loadGrant(req.personId, get);
-      const groupId = actor.groupId ?? (await list('roleAssignments', actor.congregationId ?? '')).map((r) => r.data ?? {}).find((a) => a.personId === req.personId && a.status === 'ACTIVE' && a.groupId)?.groupId ?? null;
+      const groupId = (scope.kind === 'group' ? scope.groupId : null) ?? actor.groupId ?? (await list('roleAssignments', actor.congregationId ?? '')).map((r) => r.data ?? {}).find((a) => a.personId === req.personId && a.status === 'ACTIVE' && a.groupId)?.groupId ?? null;
       const group = groupId ? await get('groups', groupId) : null;
       const p = person.data;
       // Group House Holder Record: an Overseer, Servant or Assistant of the FS Group gets the group's publishers (names only, the people whose records the
