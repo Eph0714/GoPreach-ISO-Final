@@ -8,9 +8,9 @@ import com.emfitsolutions.gopreach.platform.nowMillis
  * Secure on-device storage for the two opt-in sign-in conveniences, each kept
  * separate from the other and from the active session:
  *
- *  - **Remember Login** — the username/password pair behind the "Remember me" checkbox.
- *    The login screen never shows it on open; the password is only filled in once the
- *    username typed matches [rememberedUsername].
+ *  - **Remember Login** — the username/password pairs behind the "Remember me" checkbox, one per
+ *    account (several can be remembered). The login screen never shows them on open; a password is
+ *    only filled in once its own username has been typed ([rememberedPasswordFor]).
  *  - **Biometric login** — a pair saved only when the user explicitly enrolled biometric
  *    login for this device (after signing in with a password, or from Settings). A
  *    biometric prompt gates reading it; [isBiometricEnrolled] is what distinguishes
@@ -26,11 +26,28 @@ class CredentialStore(private val stores: KeyValueStores) {
     // --- Remember Login ---------------------------------------------------------
 
     /**
-     * "Remember me" keeps the username and its password in the encrypted store. The login screen opens EMPTY and shows neither: the password is only read back
-     * ([rememberedPasswordFor]) once the person has typed the remembered username.
+     * "Remember me" keeps each account's username and password in the encrypted store; several accounts can be remembered on one device.
+     * The login screen opens EMPTY and shows none of them: a password is only read back ([rememberedPasswordFor]) once its own username has
+     * been typed, and it never signs in by itself.
      */
     fun save(username: String, password: String) {
-        prefs.edit().putString(KEY_USERNAME, username).putString(KEY_PASSWORD, password).apply()
+        val name = username.trim()
+        if (name.isEmpty()) return
+        migrateSingleLogin()
+        prefs.edit()
+            .putStringSet(KEY_ACCOUNTS, rememberedUsernames() + name)
+            .putString(passwordKey(name), password)
+            .apply()
+    }
+
+    /** Forgets one remembered account; the others stay. */
+    fun forget(username: String) {
+        val name = username.trim()
+        migrateSingleLogin()
+        prefs.edit()
+            .putStringSet(KEY_ACCOUNTS, rememberedUsernames() - name)
+            .remove(passwordKey(name))
+            .apply()
     }
 
     /** An older version kept the remembered password too: drop it. */
@@ -39,27 +56,50 @@ class CredentialStore(private val stores: KeyValueStores) {
     }
 
     /**
-     * Signing out forgets every saved PASSWORD on this device (the remembered one and the biometric one); a username is not a secret and stays,
-     * so the next sign-in starts from the password box.
+     * A session the server ended forgets every saved PASSWORD on this device (every remembered one and the biometric one).
      */
     fun forgetPasswords() {
-        prefs.edit().remove(KEY_PASSWORD).remove(KEY_BIO_USERNAME).remove(KEY_BIO_PASSWORD).apply()
+        val editor = prefs.edit().remove(KEY_USERNAME).remove(KEY_PASSWORD).remove(KEY_BIO_USERNAME).remove(KEY_BIO_PASSWORD)
+        for (name in rememberedUsernames()) editor.remove(passwordKey(name))
+        editor.remove(KEY_ACCOUNTS).apply()
     }
 
-    /** Forgets only the remembered login — a biometric enrollment is untouched. */
+    /** Forgets every remembered login — a biometric enrollment is untouched. */
     fun clearRemembered() {
-        prefs.edit().remove(KEY_USERNAME).remove(KEY_PASSWORD).apply()
+        val editor = prefs.edit().remove(KEY_USERNAME).remove(KEY_PASSWORD)
+        for (name in rememberedUsernames()) editor.remove(passwordKey(name))
+        editor.remove(KEY_ACCOUNTS).apply()
     }
 
-    /** The remembered username alone (not a secret) — what the login screen matches typing against. */
-    fun rememberedUsername(): String? = prefs.getString(KEY_USERNAME, null)
+    /** The remembered usernames (not secrets) — what the login screen matches typing against. */
+    fun rememberedUsernames(): Set<String> {
+        migrateSingleLogin()
+        return prefs.getStringSet(KEY_ACCOUNTS, null).orEmpty()
+    }
 
-    /** The remembered password for [username], or null if that isn't the remembered account. */
+    /** The most recently stored single account (kept for callers that only need one). */
+    fun rememberedUsername(): String? = rememberedUsernames().firstOrNull()
+
+    /** The remembered password for [username], or null if that account isn't remembered. */
     fun rememberedPasswordFor(username: String): String? {
-        val saved = prefs.getString(KEY_USERNAME, null) ?: return null
-        if (saved != username.trim()) return null // the username must match exactly, capital letters included
-        return prefs.getString(KEY_PASSWORD, null)
+        val name = username.trim() // the username must match exactly, capital letters included
+        if (name.isEmpty() || name !in rememberedUsernames()) return null
+        return prefs.getString(passwordKey(name), null)
     }
+
+    /** Versions up to 1.169.79 remembered one account under fixed keys: it becomes the first entry of the list. */
+    private fun migrateSingleLogin() {
+        val name = prefs.getString(KEY_USERNAME, null) ?: return
+        val password = prefs.getString(KEY_PASSWORD, null)
+        val editor = prefs.edit().remove(KEY_USERNAME).remove(KEY_PASSWORD)
+        if (password != null && name.isNotBlank()) {
+            editor.putStringSet(KEY_ACCOUNTS, prefs.getStringSet(KEY_ACCOUNTS, null).orEmpty() + name)
+                .putString(passwordKey(name), password)
+        }
+        editor.apply()
+    }
+
+    private fun passwordKey(username: String) = KEY_ACCOUNT_PASSWORD_PREFIX + username
 
     // --- Biometric login --------------------------------------------------------
 
@@ -94,6 +134,8 @@ class CredentialStore(private val stores: KeyValueStores) {
         private const val PREFS_NAME = "gopreach_credentials"
         private const val KEY_USERNAME = "username"
         private const val KEY_PASSWORD = "password"
+        private const val KEY_ACCOUNTS = "rememberedAccounts"
+        private const val KEY_ACCOUNT_PASSWORD_PREFIX = "rememberedPassword."
         private const val KEY_BIO_USERNAME = "biometricUsername"
         private const val KEY_BIO_PASSWORD = "biometricPassword"
         private const val KEY_BIO_DECLINED = "biometricOfferDeclined"

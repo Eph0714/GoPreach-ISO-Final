@@ -30,6 +30,8 @@ data class LoginUiState(
     val username: String = "",
     val password: String = "",
     val rememberMe: Boolean = false,
+    /** The password box holds a remembered password GoPreach filled in: it stays masked and cannot be shown. */
+    val passwordRemembered: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     /** Set once sign-in succeeds; the nav layer reacts to this to route the user
@@ -99,13 +101,19 @@ class LoginViewModel(
     private val _uiState = MutableStateFlow(LoginUiState())
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
-    /** The remembered account's username (not a secret). The password stays in the secure
-     * store and is only read once the typed username matches this. */
-    private var rememberedUsername: String? = null
+    /** The remembered accounts' usernames (not secrets). A password stays in the secure
+     * store and is only read once the typed username matches one of these. */
+    private var rememberedUsernames: Set<String> = emptySet()
 
-    /** True while the password field holds a value we filled in from the remembered login,
+    /** The password we filled in from the remembered login while it is still in the field untouched,
      * so it can be taken back out if the username is edited to something else. */
-    private var passwordAutoFilled = false
+    private var filledPassword: String? = null
+    private var passwordAutoFilled: Boolean
+        get() = filledPassword != null
+        set(value) {
+            if (!value) filledPassword = null
+            _uiState.update { it.copy(passwordRemembered = filledPassword != null) }
+        }
 
     private var pendingSignIn: PendingSignIn? = null
     private var approvalTicket: LoginRequestTicket? = null
@@ -183,12 +191,12 @@ class LoginViewModel(
         // CredentialStore is backed by EncryptedSharedPreferences, which can throw on a
         // Keystore failure — a "remember me" convenience must never take down the login
         // screen, so every read is guarded and the worst case is a blank form.
-        rememberedUsername = runCatching { credentialStore.rememberedUsername() }
-            .onFailure { Log.e(TAG, "Failed to read remembered username: ${it::class.simpleName}") }
-            .getOrNull()
+        rememberedUsernames = runCatching { credentialStore.rememberedUsernames() }
+            .onFailure { Log.e(TAG, "Failed to read remembered usernames: ${it::class.simpleName}") }
+            .getOrDefault(emptySet())
         val enrolled = runCatching { credentialStore.isBiometricEnrolled() }.getOrDefault(false)
         // Username first: nothing saved is shown when the screen opens (after a logout, a session expiry or a fresh launch). The person types the username; only a
-        // username that matches the remembered one ticks "Remember me" (see [onUsernameChange]). The password always starts empty: it is never remembered or filled in.
+        // username that matches a remembered one ticks "Remember me" and fills in its password, masked (see [onUsernameChange]). The password always starts empty.
         _uiState.update {
             it.copy(
                 username = "",
@@ -218,9 +226,8 @@ class LoginViewModel(
         // A different username never keeps what was typed (or filled in) for the previous one.
         _uiState.update { it.copy(username = value, errorMessage = null, password = if (changedAccount) "" else it.password) }
         if (changedAccount) passwordAutoFilled = false
-        val remembered = rememberedUsername
         // Case-sensitive: "Ana" is not "ana", so a different spelling never brings back the remembered password.
-        val matches = remembered != null && value.trim() == remembered
+        val matches = value.trim().isNotEmpty() && value.trim() in rememberedUsernames
         // "Remember me" is shown ticked only for the account this device remembered, once its username has been typed.
         if (changedAccount) _uiState.update { it.copy(rememberMe = matches) }
         val current = _uiState.value
@@ -228,8 +235,8 @@ class LoginViewModel(
             // Only the remembered account's own username unlocks the saved password.
             val saved = runCatching { credentialStore.rememberedPasswordFor(value) }.getOrNull()
             if (saved != null) {
-                passwordAutoFilled = true
-                _uiState.update { it.copy(password = saved) }
+                filledPassword = saved
+                _uiState.update { it.copy(password = saved, passwordRemembered = true) }
             }
         } else if (!matches && passwordAutoFilled) {
             passwordAutoFilled = false
@@ -238,11 +245,27 @@ class LoginViewModel(
     }
 
     fun onPasswordChange(value: String) {
-        passwordAutoFilled = false
-        _uiState.update { it.copy(password = value, errorMessage = null) }
+        val filled = filledPassword
+        // Editing a filled-in password starts it over: it is never revealed or partly kept (only what was typed after it).
+        val next = if (filled != null && value != filled) (if (value.startsWith(filled)) value.removePrefix(filled) else "") else value
+        if (filled != null && value != filled) passwordAutoFilled = false
+        _uiState.update { it.copy(password = next, errorMessage = null) }
     }
 
-    fun onRememberMeChange(value: Boolean) = _uiState.update { it.copy(rememberMe = value) }
+    /** Unticking "Remember me" forgets the typed account's remembered password at once (other accounts stay). */
+    fun onRememberMeChange(value: Boolean) {
+        _uiState.update { it.copy(rememberMe = value) }
+        if (value) return
+        val username = _uiState.value.username.trim()
+        if (username in rememberedUsernames) {
+            runCatching { credentialStore.forget(username) }.onFailure { Log.e(TAG, "Failed to forget remembered login: ${it::class.simpleName}") }
+            rememberedUsernames = rememberedUsernames - username
+        }
+        if (passwordAutoFilled) {
+            passwordAutoFilled = false
+            _uiState.update { it.copy(password = "") }
+        }
+    }
 
     fun signIn() {
         val state = _uiState.value
@@ -460,6 +483,13 @@ class LoginViewModel(
                             }
                             return@launch
                         }
+                        if (!viaBiometric && passwordAutoFilled && result.message.contains("Invalid username or password", ignoreCase = true)) {
+                            // The remembered password no longer works (changed elsewhere): it is forgotten, so it is not filled in again.
+                            runCatching { credentialStore.forget(username) }
+                            rememberedUsernames = rememberedUsernames - username
+                            passwordAutoFilled = false
+                            _uiState.update { it.copy(password = "", rememberMe = false) }
+                        }
                         _uiState.update { it.copy(isLoading = false, errorMessage = result.message) }
                     }
                 }
@@ -484,12 +514,13 @@ class LoginViewModel(
         runCatching {
             // A biometric sign-in leaves the Remember Login choice alone.
             if (viaBiometric) return@runCatching
+            // Only this account changes: other remembered accounts stay as they are.
             if (_uiState.value.rememberMe) {
                 credentialStore.save(username, password)
-                rememberedUsername = username
+                rememberedUsernames = rememberedUsernames + username
             } else {
-                credentialStore.clearRemembered()
-                rememberedUsername = null
+                credentialStore.forget(username)
+                rememberedUsernames = rememberedUsernames - username
             }
         }.onFailure { Log.e(TAG, "Failed to update saved credential: ${it::class.simpleName}") }
         // "Automatically start synchronization when... the user

@@ -211,11 +211,14 @@ fun LoginScreen(
                         colors = fieldColors,
                         enabled = !busy,
                         leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        // A remembered password GoPreach filled in stays masked: knowing the username is not enough to read it.
+                        visualTransformation = if (passwordVisible && !uiState.passwordRemembered) VisualTransformation.None else PasswordVisualTransformation(),
                         // Masked by the dots below, but an ordinary text keyboard: a Password keyboard type shows the keyboard's key icon with the saved username and password.
                         keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, keyboardType = KeyboardType.Text, autoCorrectEnabled = false),
                         trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
+                            if (uiState.passwordRemembered) {
+                                Icon(Icons.Rounded.Key, contentDescription = "Remembered password", modifier = Modifier.padding(12.dp))
+                            } else IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
                                 Icon(
                                     imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                     contentDescription = if (passwordVisible) stringResource(Res.string.login_hide_password) else stringResource(Res.string.login_show_password),
