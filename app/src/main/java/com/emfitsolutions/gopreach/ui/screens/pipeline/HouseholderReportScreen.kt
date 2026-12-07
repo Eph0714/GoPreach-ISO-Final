@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.ListAlt
@@ -55,6 +58,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -225,6 +229,7 @@ fun HouseholderReportScreen(
     }
     val savePdf = com.emfitsolutions.gopreach.platform.rememberFileCreator(HouseholderReportFormat.PDF.mimeType, onSaved)
     val saveExcel = com.emfitsolutions.gopreach.platform.rememberFileCreator(HouseholderReportFormat.EXCEL.mimeType, onSaved)
+    val saveWord = com.emfitsolutions.gopreach.platform.rememberFileCreator(HouseholderReportFormat.WORD.mimeType, onSaved)
 
     /** Makes the report fresh (the records and visits as they are now), checks it once more, and writes its file. */
     suspend fun make(): Pair<File, HouseholderReportData>? {
@@ -247,15 +252,24 @@ fun HouseholderReportScreen(
     }
 
     fun deliver(file: File, data: HouseholderReportData, destination: ReportDestination) {
-        val fileFormat = if (file.extension == HouseholderReportFormat.EXCEL.extension) HouseholderReportFormat.EXCEL else HouseholderReportFormat.PDF
+        val fileFormat = HouseholderReportFormat.entries.firstOrNull { it.extension == file.extension } ?: HouseholderReportFormat.PDF
         viewModel.logExport(state, data, fileFormat, destination.name)
         when (destination) {
-            ReportDestination.PRINT -> if (!HouseholderReportFiles.print(context, file)) Toast.makeText(context, "Printing isn't available on this device.", Toast.LENGTH_LONG).show()
+            // Word and Excel print the same report laid out as the PDF.
+            ReportDestination.PRINT -> scope.launch {
+                val printable = if (fileFormat == HouseholderReportFormat.PDF) file
+                else runCatching { withContext(Dispatchers.IO) { HouseholderReportFiles.writePrintable(context, data) } }.getOrNull()
+                if (printable == null || !HouseholderReportFiles.print(context, printable)) Toast.makeText(context, "Printing isn't available on this device.", Toast.LENGTH_LONG).show()
+            }
             ReportDestination.SHARE -> runCatching { HouseholderReportFiles.share(context, file, fileFormat.mimeType) }
                 .onFailure { Toast.makeText(context, "No app can share this file.", Toast.LENGTH_LONG).show() }
             ReportDestination.SAVE -> {
                 pendingSave = file
-                if (fileFormat == HouseholderReportFormat.EXCEL) saveExcel.launch(file.name) else savePdf.launch(file.name)
+                when (fileFormat) {
+                    HouseholderReportFormat.EXCEL -> saveExcel.launch(file.name)
+                    HouseholderReportFormat.WORD -> saveWord.launch(file.name)
+                    HouseholderReportFormat.PDF -> savePdf.launch(file.name)
+                }
             }
         }
     }
@@ -296,7 +310,7 @@ fun HouseholderReportScreen(
                                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                 else Icon(Icons.Rounded.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Print / Export", maxLines = 1)
+                                Text("Export / Print", maxLines = 1)
                             }
                         }
                     }
@@ -443,7 +457,11 @@ fun HouseholderReportScreen(
                         }
                     }
                     Text(
-                        if (format == HouseholderReportFormat.PDF) "Print, save or share a formatted PDF report." else "Save or share an Excel workbook (Summary, Householders" + (if (type == HouseholderReportType.WITH_VISITS) " and Visit Records" else "") + " sheets).",
+                        when (format) {
+                            HouseholderReportFormat.PDF -> "Print, save or share a formatted PDF report."
+                            HouseholderReportFormat.WORD -> "Save or share an editable Word document laid out like the PDF (repeated table headers, page numbers)."
+                            HouseholderReportFormat.EXCEL -> "Save or share an Excel workbook (Summary, Householders" + (if (type == HouseholderReportType.WITH_VISITS) " and Visit Records" else "") + " sheets)."
+                        },
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                     )
                     Spacer(Modifier.height(12.dp))
@@ -495,7 +513,7 @@ fun HouseholderReportScreen(
         )
 
         preview?.let { (file, data) ->
-            ReportPreview(file = file, data = data, onBack = { preview = null }, onDeliver = { deliver(file, data, it) })
+            ReportPreview(file = file, data = data, onBack = { preview = null }, onClose = { preview = null; onClose() }, onDeliver = { deliver(file, data, it) })
         }
     }
 }
@@ -546,7 +564,6 @@ private fun SummaryView(d: HouseholderReportData) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DestinationSheet(draft: HouseholderReportData, format: HouseholderReportFormat, onDismiss: () -> Unit, onChoose: (ReportDestination) -> Unit) {
-    val isPdf = format == HouseholderReportFormat.PDF
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 8.dp).navigationBarsPadding()) {
             Text(
@@ -563,13 +580,13 @@ private fun DestinationSheet(draft: HouseholderReportData, format: HouseholderRe
                 color = Color(0x14B26A00), shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(12.dp).border(1.dp, Color(0x66B26A00), RoundedCornerShape(10.dp)),
             ) { Box(Modifier.padding(10.dp)) { PrivacyNote() } }
-            if (isPdf) ListItem(
+            ListItem(
                 headlineContent = { Text("Print") },
                 leadingContent = { Icon(Icons.Rounded.Print, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                 modifier = Modifier.clickable { onChoose(ReportDestination.PRINT) },
             )
             ListItem(
-                headlineContent = { Text(if (isPdf) "Export PDF (Save to Device)" else "Export Excel (Save to Device)") },
+                headlineContent = { Text("Export ${format.label} (Save to Device)") },
                 leadingContent = { Icon(Icons.Rounded.SaveAlt, contentDescription = null, tint = Color(0xFF2E7D32)) },
                 modifier = Modifier.clickable { onChoose(ReportDestination.SAVE) },
             )
@@ -589,38 +606,55 @@ private fun DestinationSheet(draft: HouseholderReportData, format: HouseholderRe
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReportPreview(file: File, data: HouseholderReportData, onBack: () -> Unit, onDeliver: (ReportDestination) -> Unit) {
+private fun ReportPreview(file: File, data: HouseholderReportData, onBack: () -> Unit, onClose: () -> Unit, onDeliver: (ReportDestination) -> Unit) {
     val context = LocalContext.current
-    val isPdf = file.extension == HouseholderReportFormat.PDF.extension
+    val format = HouseholderReportFormat.entries.firstOrNull { it.extension == file.extension } ?: HouseholderReportFormat.PDF
     val coordinates = remember(data) { coordinatesForCopy(data) }
-    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    // A Word file is previewed as its PDF layout (the same title, header, sections, tables and summary).
+    val pages by produceState<File?>(if (format == HouseholderReportFormat.PDF) file else null, file) {
+        if (format == HouseholderReportFormat.WORD) value = runCatching { withContext(Dispatchers.IO) { HouseholderReportFiles.writePrintable(context, data) } }.getOrNull()
+    }
+    var fullScreen by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = { if (fullScreen) fullScreen = false else onBack() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         FullScreenDialogWindow()
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text(if (isPdf) data.title else "Excel preview", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                if (!fullScreen) TopAppBar(
+                    title = { Text(if (format == HouseholderReportFormat.EXCEL) "Excel preview" else data.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to options") } },
                     actions = {
                         if (coordinates.isNotEmpty()) IconButton(onClick = {
                             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Coordinates", coordinates))
                             Toast.makeText(context, "Coordinates copied", Toast.LENGTH_SHORT).show()
                         }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy coordinates") }
-                        if (isPdf) IconButton(onClick = { onDeliver(ReportDestination.PRINT) }) { Icon(Icons.Rounded.Print, contentDescription = "Print") }
-                        IconButton(onClick = { onDeliver(ReportDestination.SAVE) }) { Icon(Icons.Rounded.SaveAlt, contentDescription = "Save to device") }
+                        if (format != HouseholderReportFormat.EXCEL) IconButton(onClick = { fullScreen = true }) { Icon(Icons.Rounded.Fullscreen, contentDescription = "Full screen") }
+                        IconButton(onClick = { onDeliver(ReportDestination.PRINT) }) { Icon(Icons.Rounded.Print, contentDescription = "Print") }
+                        IconButton(onClick = { onDeliver(ReportDestination.SAVE) }) { Icon(Icons.Rounded.SaveAlt, contentDescription = "Export ${format.label}") }
                         IconButton(onClick = { onDeliver(ReportDestination.SHARE) }) { Icon(Icons.Rounded.Share, contentDescription = "Share") }
+                        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                     },
                 )
             },
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                Surface(color = Color(0x14B26A00), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(file.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(4.dp))
-                        PrivacyNote()
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                Column(Modifier.fillMaxSize()) {
+                    if (!fullScreen) Surface(color = Color(0x14B26A00), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(file.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(4.dp))
+                            PrivacyNote()
+                        }
+                    }
+                    when {
+                        format == HouseholderReportFormat.EXCEL -> ExcelRows(data, Modifier.weight(1f))
+                        pages != null -> PdfPageViewer(pages!!, Modifier.weight(1f))
+                        else -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
                 }
-                if (isPdf) PdfPageViewer(file, Modifier.weight(1f)) else ExcelRows(data, Modifier.weight(1f))
+                if (fullScreen) FilledTonalIconButton(
+                    onClick = { fullScreen = false },
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+                ) { Icon(Icons.Rounded.FullscreenExit, contentDescription = "Exit full screen") }
             }
         }
     }

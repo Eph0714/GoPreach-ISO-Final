@@ -35,7 +35,7 @@ object HouseholderReportFiles {
         runCatching { dir(context).deleteRecursively() }
     }
 
-    /** Writes the report as [format] (PDF or Excel) under its own file name and returns the file. Heavy: call off the main thread. */
+    /** Writes the report as [format] (PDF, Word or Excel) under its own file name and returns the file. Heavy: call off the main thread. */
     fun write(context: Context, data: HouseholderReportData, format: HouseholderReportFormat): File {
         clear(context)
         val folder = dir(context).apply { mkdirs() }
@@ -44,8 +44,20 @@ object HouseholderReportFiles {
             when (format) {
                 HouseholderReportFormat.PDF -> HouseholderReportPdf.write(data, out)
                 HouseholderReportFormat.EXCEL -> out.write(HouseholderReportExcel.write(data))
+                HouseholderReportFormat.WORD -> out.write(HouseholderReportDocx.write(data))
             }
         }
+        return file
+    }
+
+    /**
+     * The same report as a PDF beside a Word or Excel file (the Word file is laid out like it): what the preview shows and
+     * what Print sends to the printer. Kept in a sub-folder, so the Word or Excel file stays. Heavy: call off the main thread.
+     */
+    fun writePrintable(context: Context, data: HouseholderReportData): File {
+        val folder = File(dir(context), "printable").apply { deleteRecursively(); mkdirs() }
+        val file = File(folder, reportFileName(data, HouseholderReportFormat.PDF))
+        FileOutputStream(file).use { out -> HouseholderReportPdf.write(data, out) }
         return file
     }
 

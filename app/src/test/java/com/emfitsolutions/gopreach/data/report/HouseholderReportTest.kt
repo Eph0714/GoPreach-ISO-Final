@@ -231,27 +231,35 @@ class HouseholderReportTest {
     fun fileNamesFollowTheNamingRules() {
         val pdf = HouseholderReportFormat.PDF
         // A publisher's own records.
-        assertEquals("Ephraim M. Fernandez Householder Records.pdf", reportFileName(report(authorized = own("pub1")), pdf))
+        assertEquals("Ephraim M. Fernandez - Householder Records.pdf", reportFileName(report(authorized = own("pub1")), pdf))
         assertEquals(
-            "Ephraim M. Fernandez House Holder Records with Visit Records.pdf",
+            "Ephraim M. Fernandez - Householder Records with Visit History.pdf",
             reportFileName(report(type = HouseholderReportType.WITH_VISITS, authorized = own("pub1")), pdf),
         )
+        assertEquals("Ephraim M. Fernandez - Householder Records.docx", reportFileName(report(authorized = own("pub1")), HouseholderReportFormat.WORD))
         // The entire FS Group.
-        assertEquals("FS Group 1 Householder Records.pdf", reportFileName(report(group = true), pdf))
+        assertEquals("Field Service Group 1 - Consolidated Householder Records.pdf", reportFileName(report(group = true), pdf))
         assertEquals(
-            "FS Group 1 House Holder Records with Visit Records.xlsx",
+            "Field Service Group 1 - Consolidated Householder Records with Visit History.xlsx",
             reportFileName(report(group = true, type = HouseholderReportType.WITH_VISITS), HouseholderReportFormat.EXCEL),
         )
         // One selected publisher of the group.
-        assertEquals("Bea Santos Householder Records.pdf", reportFileName(report(HouseholderExportScope.SELECTED_PUBLISHERS, publishers = setOf("pub2"), group = true), pdf))
+        assertEquals("Bea Santos - Householder Records.pdf", reportFileName(report(HouseholderExportScope.SELECTED_PUBLISHERS, publishers = setOf("pub2"), group = true), pdf))
         // Several selected publishers.
-        assertEquals("FS Group 1 Householder Records.pdf", reportFileName(report(HouseholderExportScope.SELECTED_PUBLISHERS, publishers = setOf("pub1", "pub2"), group = true), pdf))
+        assertEquals(
+            "Field Service Group 1 - Selected Publishers Householder Records.pdf",
+            reportFileName(report(HouseholderExportScope.SELECTED_PUBLISHERS, publishers = setOf("pub1", "pub2"), group = true), pdf),
+        )
         // One householder: named after its assigned publisher, not the person exporting.
         assertEquals("Bea Santos - ZENY LIM.pdf", reportFileName(report(HouseholderExportScope.SELECTED_HOUSEHOLDERS, householders = setOf("e"), group = true), pdf))
         assertEquals(
-            "Bea Santos - ZENY LIM with Visit Records.pdf",
+            "Bea Santos - ZENY LIM Visit History.pdf",
             reportFileName(report(HouseholderExportScope.SELECTED_HOUSEHOLDERS, type = HouseholderReportType.WITH_VISITS, householders = setOf("e"), group = true), pdf),
         )
+        // The FS Group's name however it is written.
+        assertEquals("Field Service Group 3", groupFileLabel("FS Group 03"))
+        assertEquals("Field Service Group 1", groupFileLabel("1"))
+        assertEquals("Youth Group", groupFileLabel("Youth Group"))
     }
 
     @Test

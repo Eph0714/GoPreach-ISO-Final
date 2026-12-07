@@ -50,7 +50,8 @@ enum class HouseholderReportSort(val label: String, val groupOnly: Boolean = fal
 
 enum class HouseholderReportFormat(val extension: String, val mimeType: String, val label: String) {
     PDF("pdf", "application/pdf", "PDF"),
-    EXCEL("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel (.xlsx)"),
+    WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word"),
+    EXCEL("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel"),
 }
 
 /** The three statuses a report can hold, in report order. Unassigned House Holders are not part of it. */
@@ -536,34 +537,40 @@ internal fun timeConsumed(v: Visit): String = "%d:%02d".format(v.timeConsumedMin
 
 // ------------------------------------------------------------------ file names
 
+/** "Field Service Group 1" for a group "1", "Group 1" or "FS Group 01"; any other name as it is. */
+fun groupFileLabel(group: String?): String {
+    val g = oneLine(group)
+    Regex("""^(?:(?:fs\s*)?group\s*)?(\d+)$""", RegexOption.IGNORE_CASE).find(g)?.let { return "Field Service Group ${it.groupValues[1].toInt()}" }
+    return g.ifEmpty { "Field Service Group" }
+}
+
 /**
- *  - one householder (Selected Householders): "[Assigned Publisher] - [HOUSEHOLDER NAME]"
- *  - the entire FS Group: "[FS Group] House Holder Records"
- *  - one publisher (a publisher's own records, or one selected publisher): "[Publisher] House Holder Records"
- *  - several publishers of an FS Group: "[FS Group] House Holder Records"
- * each followed by " with Visit Records" for that report type.
+ * The file name of a report (the same names the Ministry Coordinates Tracker gives), e.g.
+ *  - "Ephraim M. Fernandez - Householder Records with Visit History.pdf" (one publisher),
+ *  - "Ephraim M. Fernandez - Return Visit Householder Records.pdf" (filtered to one status),
+ *  - "Field Service Group 1 - Consolidated Householder Records.pdf" (every publisher of the FS Group),
+ *  - "Field Service Group 1 - Selected Publishers Householder Records.pdf",
+ *  - "Field Service Group 1 - Householder Records.pdf" (several publishers, filtered),
+ *  - "Ephraim M. Fernandez - Selected Householder Records.pdf",
+ *  - "Ephraim M. Fernandez - JUAN DELA CRUZ Visit History.pdf" (one record).
+ * Characters that file systems reject are removed.
  */
 fun reportFileName(d: HouseholderReportData, format: HouseholderReportFormat): String {
-    val suffix = if (d.withVisits) " with Visit Records" else ""
-    val group = d.groupName?.trim()?.takeIf { it.isNotEmpty() } ?: "FS Group"
-    // House Holder Records (records only): "[Publisher Full Name] Householder Records.pdf", or
-    // "[FS Group Name] Householder Records.pdf" for several publishers (the same names the Ministry Coordinates Tracker gives).
-    val oneHouseholder = d.scope == HouseholderExportScope.SELECTED_HOUSEHOLDERS && d.entries.size == 1
-    if (!d.withVisits && format == HouseholderReportFormat.PDF && !oneHouseholder) {
-        val base = when {
-            d.publishers.size == 1 && !(d.groupReport && d.scope == HouseholderExportScope.ALL) -> hhrFileBase(d.publishers.single().name)
-            d.groupReport || d.publishers.size > 1 -> hhrFileBase(hhrGroupName(d.groupName).takeIf { it != "—" } ?: group)
-            else -> hhrFileBase(d.generatedBy.ifBlank { "GoPreach" })
-        }
-        return "${safeFileName(base)}.${format.extension}"
-    }
+    val history = if (d.withVisits) " with Visit History" else ""
+    val group = groupFileLabel(d.groupName)
+    val owner = d.generatedBy.ifBlank { "GoPreach" }
+    val one = d.publishers.singleOrNull()?.name ?: owner
+    val category = if (d.scope == HouseholderExportScope.FILTERED && d.statuses.size == 1) "${d.statuses.single().reportLabel()} " else ""
+    val what = "${category}Householder Records$history"
+    val several = d.publishers.size > 1
     val base = when {
         d.scope == HouseholderExportScope.SELECTED_HOUSEHOLDERS && d.entries.size == 1 ->
-            "${d.entries.single().assignedPublisher} - ${reportName(d.entries.single().person)}$suffix"
-        d.groupReport && d.scope == HouseholderExportScope.ALL -> "$group House Holder Records$suffix"
-        d.publishers.size == 1 -> "${d.publishers.single().name} House Holder Records$suffix"
-        d.groupReport -> "$group House Holder Records$suffix"
-        else -> "${d.generatedBy.ifBlank { "GoPreach" }} House Holder Records$suffix"
+            "${d.entries.single().assignedPublisher} - ${reportName(d.entries.single().person)}${if (d.withVisits) " Visit History" else ""}"
+        d.scope == HouseholderExportScope.SELECTED_HOUSEHOLDERS -> if (several) "$group - Selected Householder Records$history" else "$one - Selected Householder Records$history"
+        !several -> "$one - $what"
+        d.scope == HouseholderExportScope.SELECTED_PUBLISHERS -> "$group - Selected Publishers $what"
+        d.groupReport && d.scope == HouseholderExportScope.ALL -> "$group - Consolidated $what"
+        else -> "$group - $what"
     }
     return "${safeFileName(base)}.${format.extension}"
 }
