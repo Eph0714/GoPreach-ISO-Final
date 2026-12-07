@@ -321,6 +321,15 @@ test('CORS: only the Ministry Coordinates Tracker web origin, only on the compan
   assert.equal((await pre('/v1/companion/pull', 'https://evil.example')).headers.get('access-control-allow-origin'), null);
   assert.equal((await pre('/v1/auth/login', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the password sign-in stays same-origin');
   assert.equal((await pre('/v1/sync/pull', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the congregation-wide pull is not offered');
+  const mct = 'https://eph0714.github.io';
+  const allowed = async (q, origin = mct) => (await pre(`/v1/sync/pull?since=0&limit=500&collections=${q}`, origin)).headers.get('access-control-allow-origin');
+  assert.equal(await allowed('monthlyReports,plannerDays,schedules,publisherCategoryHistory'), mct, 'My Planner and Field Service Report records are offered');
+  assert.equal(await allowed('monthlyReports,interestedPeople'), null, 'householder records are not');
+  assert.equal(await allowed('interestedPeople/abc/visits'), null);
+  assert.equal(await allowed(''), null, 'a pull of everything is not');
+  assert.equal(await allowed('monthlyReports', 'https://evil.example'), null);
+  const real = await fetch(`${base}/v1/sync/pull?since=0&collections=monthlyReports`, { headers: { origin: mct } });
+  assert.equal(real.headers.get('access-control-allow-origin'), mct, 'the response itself carries the header too (401 here: no token)');
 });
 
 test('a linked phone ends another Ministry Coordinates Tracker session of the same publisher, never a GoPreach session or its own', async () => {

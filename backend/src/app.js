@@ -32,6 +32,17 @@ const COLLECTION_RE = new RegExp("^[A-Za-z][A-Za-z0-9_]{0,63}(/[A-Za-z0-9_-]{1,1
 const ID_RE = /^[^/\\\s][^/\\]{0,189}$/;
 const OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const COMPANION_CORS_PATH = /^\/v1\/(companion\/|public\/companion\/|sync\/push$|duplicates\/check$|security\/devices$|auth\/logout$)/;
+/** My Planner and Field Service Report collections the MCT web app may download with /v1/sync/pull (never householder records). */
+const COMPANION_PULL_COLLECTIONS = new Set([
+  'monthlyReports', 'plannerDays', 'monthlyPlannerGoals', 'weeklyPlannerGoals', 'yearlyPlannerGoals', 'ministryTimerSessions', 'creditHourRecords',
+  'creditHourCategories', 'manualMinistryCounts', 'preachingTimeRecords', 'coFieldServiceMonthStatus', 'schedules', 'publisherCategoryHistory',
+]);
+/** A /v1/sync/pull the web app may make: it names its collections, and every one is a ministry collection above. */
+const companionPull = (req) => {
+  if (req.path !== '/v1/sync/pull') return false;
+  const names = String(req.query.collections ?? '').split(',').filter(Boolean);
+  return names.length > 0 && names.every((c) => COMPANION_PULL_COLLECTIONS.has(c));
+};
 /** Fields only Ministry Coordinates Tracker writes (companion.js); kept on Searching / Return Visit / Bible Study records and their visits. */
 export const COMPANION_FIELDS = ['visitedByNames', 'companionOrigin'];
 const keepsCompanionFields = (collection) => collection === 'interestedPeople' || /^interestedPeople\/[^/]+\/visits$/.test(collection);
@@ -65,7 +76,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
   const companionOrigins = new Set(authOptions.companionOrigins ?? config.companionOrigins);
   app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (!origin || !companionOrigins.has(origin) || !COMPANION_CORS_PATH.test(req.path)) return next();
+    if (!origin || !companionOrigins.has(origin) || !(COMPANION_CORS_PATH.test(req.path) || companionPull(req))) return next();
     res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Max-Age': '600' });
     if (req.method === 'OPTIONS') return res.status(204).end();
     next();
