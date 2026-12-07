@@ -322,6 +322,8 @@ data class HouseholderReportData(
     val filterText: String? = null,
     /** The personId of [generatedBy]: an FS Group officer's own records are tagged "My Records". */
     val generatedById: String? = null,
+    /** personId -> Status and Congregation Role, for the House Holder Record with Visit History. */
+    val publisherInfo: Map<String, HvPublisherInfo> = emptyMap(),
 ) {
     val title: String get() = "House Holder Records"
 
@@ -370,6 +372,7 @@ fun buildHouseholderReport(
     groupReport: Boolean = false,
     filterText: String? = null,
     generatedById: String? = null,
+    publisherInfo: Map<String, HvPublisherInfo> = emptyMap(),
 ): HouseholderReportData {
     val rows = picked.filter { it.person.pipelineStage in reportStages }.distinctBy { it.person.id }
         .map { if (type == HouseholderReportType.WITH_VISITS) it else it.copy(visits = emptyList()) }
@@ -394,6 +397,7 @@ fun buildHouseholderReport(
         groupReport = groupReport,
         filterText = if (scope == HouseholderExportScope.FILTERED) filterText else null,
         generatedById = generatedById,
+        publisherInfo = publisherInfo,
     )
 }
 

@@ -10,6 +10,8 @@ import com.emfitsolutions.gopreach.data.model.Visit
 import com.emfitsolutions.gopreach.data.report.HouseholderReportData
 import com.emfitsolutions.gopreach.data.report.HouseholderReportEntry
 import com.emfitsolutions.gopreach.data.report.HouseholderReportFormat
+import com.emfitsolutions.gopreach.data.report.HvPublisherInfo
+import com.emfitsolutions.gopreach.data.report.hvPublisherInfo
 import com.emfitsolutions.gopreach.data.report.StatusCounts
 import com.emfitsolutions.gopreach.data.report.TerritoryPlace
 import com.emfitsolutions.gopreach.data.report.territoryPlaces
@@ -53,6 +55,8 @@ data class HouseholderRecordsState(
     /** The FS Group whose territory is the default of the place filters. */
     val ownGroupId: String? = null,
     val ownCongregationId: String? = null,
+    /** personId -> Status and Congregation Role of the publishers these records belong to (and the viewer). */
+    val publisherInfo: Map<String, HvPublisherInfo> = emptyMap(),
 ) {
     val counts: StatusCounts by lazy { StatusCounts.of(entries.map { it.person }) }
     val visitCount: Int get() = entries.sumOf { it.visitCount }
@@ -149,6 +153,8 @@ class HouseholderRecordsViewModel(
             loaded = true,
             ownGroupId = ownGroup?.id,
             ownCongregationId = ownGroup?.congregationId ?: congregationId,
+            publisherInfo = (publisherIds + personId + byPublisher.keys).filter { it.isNotBlank() }
+                .associateWith { hvPublisherInfo(it, b.assignments, b.groups) },
         )
     }
 

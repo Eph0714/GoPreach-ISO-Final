@@ -6,50 +6,20 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.text.Layout
-import android.text.SpannableStringBuilder
-import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
 import com.emfitsolutions.gopreach.data.model.PipelineStage
 import java.io.OutputStream
-import java.util.Locale
 
 /**
- * The House Holder Records PDF. Laid out like the Ministry Coordinates Tracker's report (same header, summary table,
- * status group headings, numbered householders, visit tables, continuation header and "Page X of Y" footer) and drawn
- * with Android's own [PdfDocument], so it needs no extra library and opens in any PDF reader.
- *
- * Page rules: A4 portrait. A householder's heading always stays on the same page as its details (and, with the visit
- * history, its first visit); a short visit is never split; a long remark is split at line breaks into rows that flow on
- * to the next page, so nothing is ever cut off or drawn over the footer.
+ * The House Holder Records PDFs, drawn with Android's own [PdfDocument], so they need no extra library and open in any
+ * PDF reader. Both follow the user's reference templates and match the Ministry Coordinates Tracker's reports:
+ *  - Householder Records Only: the House Holder Records table (landscape Letter), [writeRecordTable];
+ *  - with Visit Records: the House Holder Record with Visit History (portrait Letter), [writeVisitHistory].
  */
 object HouseholderReportPdf {
 
-    // A4 in PostScript points.
-    private const val PAGE_W = 595
-    private const val PAGE_H = 842
-    private const val ML = 36f
-    private const val MT = 32f
-    private const val MR = 36f
-    private const val MB = 30f
-    private const val CONTENT_W = PAGE_W - ML - MR
-    private const val FOOTER_H = 18f
-    private const val CONT_HEADER_H = 22f
-
-    /** Longer values are split into several rows of at most this many printed lines. */
-    private const val MAX_ROW_LINES = 42
-
-    // Colours: GoPreach's violet for headings; the status colours the Ministry lists use; the written label is always
-    // printed too, so a black-and-white print stays readable.
-    private const val BRAND = 0xFF6B4FD1.toInt()
-    private const val INK = 0xFF1C1B1F.toInt()
-    private const val MUTED = 0xFF5E5470.toInt()
-    private const val LINE = 0xFFD8CCE6.toInt()
-    private const val LABEL_BG = 0xFFF6F1FA.toInt()
-
+    /** The status colours the Ministry lists use (the Householder Records screens show them too). */
     fun statusColor(stage: PipelineStage): Int = when (stage) {
         PipelineStage.SEARCHING -> 0xFFA86400.toInt()
         PipelineStage.RETURN_VISIT -> 0xFF2E7D32.toInt()
@@ -62,411 +32,11 @@ object HouseholderReportPdf {
 
     private fun gap(h: Float) = Block(h) { _, _ -> }
 
-    // ------------------------------------------------------------------ text helpers
-
-    private fun paint(size: Float, bold: Boolean = false, color: Int = INK, letterSpacingPt: Float = 0f) =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size
-            typeface = Typeface.create(Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            this.color = color
-            if (letterSpacingPt != 0f) letterSpacing = letterSpacingPt / size
-        }
-
-    private fun layout(text: CharSequence, p: TextPaint, width: Float, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL): StaticLayout =
-        StaticLayout.Builder.obtain(text, 0, text.length, p, width.toInt().coerceAtLeast(1))
-            .setAlignment(align)
-            .setIncludePad(false)
-            .setLineSpacing(0f, 1.08f)
-            .build()
-
     private fun Canvas.drawLayout(l: Layout, x: Float, y: Float) { save(); translate(x, y); l.draw(this); restore() }
 
-    /** "Label: value" — the label muted, the value bold. */
-    private fun pair(label: String, value: String): CharSequence = SpannableStringBuilder().apply {
-        append("$label: ", ForegroundColorSpan(MUTED), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        append(value, StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
-
-    /** A text block: [padTop] / [padBottom] around a wrapped paragraph indented by [indent]. */
-    private fun textBlock(text: CharSequence, p: TextPaint, padTop: Float = 0f, padBottom: Float = 0f, indent: Float = 0f): Block {
-        val l = layout(text, p, CONTENT_W - indent)
-        return Block(padTop + l.height + padBottom) { c, y -> c.drawLayout(l, ML + indent, y + padTop) }
-    }
-
-    /** Label / value pairs side by side, wrapping onto new lines (the header's and the summary's detail lines). */
-    private fun flowPairs(pairs: List<Pair<String, String>>, size: Float = 9.5f, spacing: Float = 18f, lineGap: Float = 3f): Block {
-        val p = paint(size)
-        val items = pairs.map { (k, v) ->
-            val text = pair(k, v)
-            val w = minOf(Layout.getDesiredWidth(text, p) + 1f, CONTENT_W)
-            layout(text, p, w)
-        }
-        val placed = mutableListOf<Triple<StaticLayout, Float, Float>>()
-        var x = 0f
-        var y = 0f
-        var lineH = 0f
-        items.forEach { l ->
-            if (x > 0f && x + l.width > CONTENT_W) { x = 0f; y += lineH + lineGap; lineH = 0f }
-            placed += Triple(l, x, y)
-            x += l.width + spacing
-            lineH = maxOf(lineH, l.height.toFloat())
-        }
-        return Block(y + lineH) { c, top -> placed.forEach { (l, px, py) -> c.drawLayout(l, ML + px, top + py) } }
-    }
-
-    private fun sectionTitle(text: String) = textBlock(text, paint(10.5f, bold = true, color = BRAND, letterSpacingPt = 0.8f), padBottom = 6f)
-
-    // ------------------------------------------------------------------ tables
-
-    private class Cell(val text: CharSequence, val p: TextPaint, val alignEnd: Boolean = false, val fill: Int? = null)
-
-    private val linePaint = Paint().apply { color = LINE; strokeWidth = 0.5f; style = Paint.Style.STROKE }
-    private val fillPaint = Paint().apply { style = Paint.Style.FILL }
-
-    /** One table row with full borders; [widths] are the column widths, starting at [x]. */
-    private fun rowBlock(cells: List<Cell>, widths: List<Float>, x: Float = ML, padH: Float = 6f, padV: Float = 4f): Block {
-        val layouts = cells.mapIndexed { i, cell ->
-            layout(cell.text, cell.p, widths[i] - padH * 2, if (cell.alignEnd) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL)
-        }
-        val h = (layouts.maxOf { it.height } + padV * 2)
-        return Block(h) { c, y ->
-            var cx = x
-            cells.forEachIndexed { i, cell ->
-                cell.fill?.let { fillPaint.color = it; c.drawRect(cx, y, cx + widths[i], y + h, fillPaint) }
-                c.drawRect(cx, y, cx + widths[i], y + h, linePaint)
-                c.drawLayout(layouts[i], cx + padH, y + padV)
-                cx += widths[i]
-            }
-        }
-    }
-
-    /**
-     * A label / value table row; a value longer than [MAX_ROW_LINES] printed lines becomes several rows (label on the
-     * first only) so no row is ever taller than a page and nothing is dropped.
-     */
-    private fun labelValueRows(label: String, value: String, labelW: Float, valueP: TextPaint): List<Block> {
-        val widths = listOf(labelW, CONTENT_W - labelW)
-        val labelP = paint(9f, bold = true, color = MUTED)
-        val full = layout(value, valueP, widths[1] - 12f)
-        val chunks = if (full.lineCount <= MAX_ROW_LINES) listOf(value) else (0 until full.lineCount step MAX_ROW_LINES).map { first ->
-            val last = minOf(first + MAX_ROW_LINES, full.lineCount) - 1
-            value.substring(full.getLineStart(first), full.getLineEnd(last)).trimEnd('\n')
-        }
-        return chunks.mapIndexed { i, chunk ->
-            rowBlock(listOf(Cell(if (i == 0) label else "", labelP, fill = LABEL_BG), Cell(chunk, valueP)), widths)
-        }
-    }
-
-    // ------------------------------------------------------------------ pagination
-
-    private class Pager {
-        val pages = mutableListOf<MutableList<(Canvas) -> Unit>>()
-        private var y = 0f
-        private var top = 0f
-        private val bottom = PAGE_H - MB - FOOTER_H
-
-        init { newPage() }
-
-        private fun newPage() {
-            pages.add(mutableListOf())
-            top = MT + if (pages.size > 1) CONT_HEADER_H else 0f
-            y = top
-        }
-
-        /** Places [blocks] as one piece: moved whole to the next page when it does not fit, unless it is taller than a page. */
-        fun together(blocks: List<Block>) {
-            val h = blocks.sumOf { it.height.toDouble() }.toFloat()
-            if (y > top && y + h > bottom) newPage()
-            blocks.forEach { add(it) }
-        }
-
-        fun add(b: Block) {
-            if (y > top && y + b.height > bottom) newPage()
-            val at = y
-            pages.last().add { c -> b.draw(c, at) }
-            y += b.height
-        }
-    }
-
-    // ------------------------------------------------------------------ sections
-
-    private fun header(d: HouseholderReportData): List<Block> {
-        val details = buildList {
-            add("Congregation" to (d.congregationName?.takeIf { it.isNotBlank() } ?: NOT_RECORDED))
-            add("FS Group" to (d.groupName?.takeIf { it.isNotBlank() } ?: NOT_RECORDED))
-            add("Assigned Publisher" to d.assignedPublisherText)
-            add("Date Generated" to formatReportDateTime(d.generatedAt))
-            add("Generated By" to d.generatedBy.ifBlank { NOT_RECORDED })
-            add("Report Type" to d.type.label)
-            add("Export Scope" to d.scope.label)
-            d.filterText?.takeIf { it.isNotBlank() }?.let { add("Filters" to it) }
-            add("Sorted By" to d.sort.label)
-        }
-        return listOf(
-            textBlock("GOPREACH", paint(10f, bold = true, color = BRAND, letterSpacingPt = 1.2f), padBottom = 2f),
-            textBlock(d.title.uppercase(Locale.ROOT), paint(17f, bold = true, letterSpacingPt = 0.5f), padBottom = 2f),
-            textBlock(d.type.label, paint(10.5f, bold = true, color = MUTED), padBottom = 8f),
-            flowPairs(details),
-            gap(10f),
-        )
-    }
-
-    /** The totals of the householders in this report (never the whole database), and per publisher in an FS Group report. */
-    private fun summary(d: HouseholderReportData): List<Block> {
-        val widths = listOf(150f, 95f)
-        val head = paint(8.5f, bold = true, color = MUTED)
-        val rows = mutableListOf(
-            rowBlock(listOf(Cell("Classification", head, fill = LABEL_BG), Cell("Total", head, alignEnd = true, fill = LABEL_BG)), widths),
-        )
-        reportStages.forEach { s ->
-            rows += rowBlock(listOf(Cell(s.reportLabel(), paint(9.5f, bold = true, color = statusColor(s))), Cell(d.included[s].toString(), paint(9.5f), alignEnd = true)), widths)
-        }
-        rows += rowBlock(listOf(Cell("Total Householders", paint(9.5f, bold = true)), Cell(d.included.total.toString(), paint(9.5f, bold = true), alignEnd = true)), widths)
-        val extra = buildList {
-            add("Total Selected Records" to d.householderCount.toString())
-            if (d.withVisits) add("Total Visit Records" to d.visitCount.toString()) else add("Visit Records" to "Not included")
-            if (d.publishers.size > 1) add("Assigned Publishers" to d.publishers.size.toString())
-        }
-        return listOf(sectionTitle("HOUSEHOLDER SUMMARY")) + rows + listOf(gap(5f), flowPairs(extra), gap(10f))
-    }
-
-    /** Publisher | Searching | Return Visit | Bible Study | Total Householders (| Visit Records), with a Total row. */
-    private fun publisherSummary(d: HouseholderReportData): List<Block> {
-        val withVisits = d.withVisits
-        val numW = if (withVisits) 66f else 76f
-        val numCols = if (withVisits) 5 else 4
-        val widths = listOf(CONTENT_W - numW * numCols) + List(numCols) { numW }
-        val head = paint(8f, bold = true, color = MUTED)
-        fun headCell(t: String, end: Boolean = true) = Cell(t, head, alignEnd = end, fill = LABEL_BG)
-        val rows = mutableListOf<Block>()
-        rows += rowBlock(
-            listOf(headCell("Assigned Publisher", end = false), headCell("Searching"), headCell("Return Visit"), headCell("Bible Study"), headCell("Total HH")) +
-                if (withVisits) listOf(headCell("Visits")) else emptyList(),
-            widths,
-        )
-        d.publishers.forEach { s ->
-            val nums = listOf(s.counts[PipelineStage.SEARCHING], s.counts[PipelineStage.RETURN_VISIT], s.counts[PipelineStage.BIBLE_STUDY], s.counts.total) +
-                if (withVisits) listOf(s.visitCount) else emptyList()
-            rows += rowBlock(listOf(Cell(if (d.isMine(s)) "${s.name} (My Records)" else s.name, paint(9f, bold = true))) + nums.map { Cell(it.toString(), paint(9f), alignEnd = true) }, widths)
-        }
-        val totals = listOf(d.included[PipelineStage.SEARCHING], d.included[PipelineStage.RETURN_VISIT], d.included[PipelineStage.BIBLE_STUDY], d.included.total) +
-            if (withVisits) listOf(d.visitCount) else emptyList()
-        rows += rowBlock(listOf(Cell("GRAND TOTAL", paint(9f, bold = true), fill = LABEL_BG)) + totals.map { Cell(it.toString(), paint(9f, bold = true), alignEnd = true, fill = LABEL_BG) }, widths)
-        return listOf(sectionTitle("PUBLISHER SUMMARY")) + rows + gap(12f)
-    }
-
-    private fun continuationHeader(c: Canvas, d: HouseholderReportData) {
-        val owner = d.groupName?.takeIf { d.groupReport && d.publishers.size > 1 && it.isNotBlank() } ?: d.assignedPublisherText
-        val right = layout(owner, paint(8.5f, bold = true), CONTENT_W / 2, Layout.Alignment.ALIGN_OPPOSITE)
-        val left = layout("${d.title.uppercase(Locale.ROOT)} (continued)", paint(8.5f, color = MUTED), CONTENT_W / 2)
-        c.drawLayout(left, ML, MT)
-        c.drawLayout(right, ML + CONTENT_W / 2, MT)
-        val lineY = MT + maxOf(left.height, right.height) + 4f
-        c.drawLine(ML, lineY, ML + CONTENT_W, lineY, Paint().apply { color = LINE; strokeWidth = 0.6f })
-    }
-
-    private fun footer(c: Canvas, d: HouseholderReportData, page: Int, pages: Int) {
-        val l = layout("GoPreach  |  ${d.generatedBy.ifBlank { NOT_RECORDED }}  |  Page $page of $pages", paint(8f, color = MUTED), CONTENT_W, Layout.Alignment.ALIGN_CENTER)
-        c.drawLayout(l, ML, PAGE_H - MB - l.height + 4f)
-    }
-
-    /** "ASSIGNED PUBLISHER: JUAN DELA CRUZ" in a violet band, with that publisher's own totals under it. */
-    private fun publisherHeading(s: PublisherSection, withVisits: Boolean, mine: Boolean): Block {
-        val tag = if (mine) "   ·   MY RECORDS" else ""
-        val title = layout("ASSIGNED PUBLISHER: ${s.name.uppercase(Locale.ROOT)}$tag",paint(12f, bold = true, color = Color.WHITE, letterSpacingPt = 0.5f), CONTENT_W - 16f)
-        val counts = buildList {
-            reportStages.forEach { add("${it.reportLabel()}: ${s.counts[it]}") }
-            add("Total Householders: ${s.counts.total}")
-            if (withVisits) add("Visit Records: ${s.visitCount}")
-        }.joinToString("   ·   ")
-        val sub = layout(counts, paint(9f, bold = true, color = MUTED), CONTENT_W - 16f)
-        val bandH = title.height + 10f
-        return Block(10f + bandH + 4f + sub.height + 8f) { c, y ->
-            val top = y + 10f
-            fillPaint.color = BRAND
-            c.drawRect(ML, top, ML + CONTENT_W, top + bandH, fillPaint)
-            c.drawLayout(title, ML + 8f, top + 5f)
-            c.drawLayout(sub, ML + 8f, top + bandH + 4f)
-        }
-    }
-
-    private fun groupHeading(stage: PipelineStage, count: Int): Block {
-        val l = layout("${stage.reportLabel().uppercase(Locale.ROOT)}  ($count)", paint(11f, bold = true, color = statusColor(stage), letterSpacingPt = 0.8f), CONTENT_W - 16f)
-        val boxH = l.height + 8f
-        return Block(6f + boxH + 8f) { c, y ->
-            val top = y + 6f
-            fillPaint.color = LABEL_BG
-            c.drawRect(ML, top, ML + CONTENT_W, top + boxH, fillPaint)
-            fillPaint.color = statusColor(stage)
-            c.drawRect(ML, top, ML + 3f, top + boxH, fillPaint)
-            c.drawLayout(l, ML + 8f, top + 4f)
-        }
-    }
-
-    /** "01. HOUSEHOLDER: JUAN DELA CRUZ" under a thin rule. */
-    private fun householderHeading(number: String, e: HouseholderReportEntry): Block {
-        val l = layout("$number HOUSEHOLDER: ${reportName(e.person)}", paint(12f, bold = true), CONTENT_W)
-        return Block(2f + l.height + 4f) { c, y ->
-            c.drawLine(ML, y, ML + CONTENT_W, y, Paint().apply { color = LINE; strokeWidth = 0.6f })
-            c.drawLayout(l, ML, y + 2f)
-        }
-    }
-
-    /**
-     * The householder's details as a compact two-column grid of label / value pairs; wide fields (location, remarks, ...)
-     * take a full row. Once per householder — never repeated in the visits.
-     */
-    private fun householderDetails(e: HouseholderReportEntry): List<Block> {
-        val labelW = 92f
-        val colW = (CONTENT_W - 2f) / 2f
-        val labelP = paint(9f, bold = true, color = MUTED)
-        fun valueLayout(f: ReportField, width: Float): StaticLayout {
-            val p = when {
-                f.label == "Status" -> paint(9.5f, bold = true, color = statusColor(e.person.pipelineStage))
-                f.value == NOT_RECORDED || f.value == LOCATION_NOT_RECORDED || f.value == COORDINATES_NOT_RECORDED -> paint(9.5f, color = MUTED)
-                else -> paint(9.5f)
-            }
-            return layout(f.value, p, width)
-        }
-        // Pair the narrow fields two to a row; a wide field gets its own row.
-        val rows = mutableListOf<List<ReportField>>()
-        var pending: ReportField? = null
-        householderReportFields(e).forEach { f ->
-            if (f.wide) {
-                pending?.let { rows += listOf(it); pending = null }
-                rows += listOf(f)
-            } else if (pending == null) {
-                pending = f
-            } else {
-                rows += listOf(pending!!, f); pending = null
-            }
-        }
-        pending?.let { rows += listOf(it) }
-
-        val out = mutableListOf<Block>()
-        rows.forEach { row ->
-            if (row.size == 1 && row[0].wide) {
-                // A long remark is split into several blocks so it can flow over a page break.
-                val f = row[0]
-                val full = valueLayout(f, CONTENT_W - labelW - 2f)
-                val starts = (0 until full.lineCount step MAX_ROW_LINES).toList()
-                starts.forEachIndexed { i, first ->
-                    val last = minOf(first + MAX_ROW_LINES, full.lineCount) - 1
-                    val part = if (starts.size == 1) full else layout(
-                        f.value.substring(full.getLineStart(first), full.getLineEnd(last)).trimEnd('\n'), full.paint, CONTENT_W - labelW - 2f,
-                    )
-                    val label = layout(if (i == 0) f.label else "", labelP, labelW - 6f)
-                    out += Block(maxOf(label.height, part.height) + 2f) { c, y ->
-                        c.drawLayout(label, ML + 2f, y)
-                        c.drawLayout(part, ML + 2f + labelW, y)
-                    }
-                }
-            } else {
-                val cells = row.mapIndexed { i, f ->
-                    Triple(layout(f.label, labelP, labelW - 6f), valueLayout(f, colW - labelW - 4f), i * colW)
-                }
-                out += Block(cells.maxOf { maxOf(it.first.height, it.second.height) } + 2f) { c, y ->
-                    cells.forEach { (label, value, dx) ->
-                        c.drawLayout(label, ML + 2f + dx, y)
-                        c.drawLayout(value, ML + 2f + dx + labelW, y)
-                    }
-                }
-            }
-        }
-        out += gap(4f)
-        return out
-    }
-
-    private fun number(n: Int, count: Int): String = n.toString().padStart(if (count < 100) 2 else count.toString().length, '0') + "."
-
-
-    // ------------------------------------------------------------------ document
-
-    /**
-     * FS GROUP (the header) → ASSIGNED PUBLISHER (a band, when the report holds several of an FS Group's publishers) →
-     * status heading (when sorted by status) → numbered HOUSEHOLDER → VISIT RECORDS. Householders are numbered 1..n
-     * through the whole report, and each appears exactly once.
-     */
-    fun write(d: HouseholderReportData, out: OutputStream) {
-        if (!d.withVisits) return writeRecordTable(d, out)
-        val pager = Pager()
-        pager.together(header(d))
-        pager.together(summary(d))
-        if (d.groupReport && d.publishers.size > 1) {
-            // The title stays with the column headings and the first publisher; a long table flows on to the next page.
-            val table = publisherSummary(d)
-            pager.together(table.take(3))
-            table.drop(3).forEach { pager.add(it) }
-        }
-        if (d.isEmpty) {
-            pager.add(textBlock("No householders are included in this report.", paint(9.5f, color = MUTED), padTop = 4f))
-        } else {
-            val sections = if (d.arrangedByPublisher) d.publishers else listOf(PublisherSection("", "", d.entries))
-            val byStatus = d.sort == HouseholderReportSort.STATUS
-            var pending = mutableListOf(sectionTitle("HOUSEHOLDER DETAILS"))
-            var n = 0
-            sections.forEach { section ->
-                if (d.arrangedByPublisher) pending += publisherHeading(section, d.withVisits, d.isMine(section))
-                var lastStage: PipelineStage? = null
-                section.entries.forEach { e ->
-                    n++
-                    val stage = e.person.pipelineStage
-                    if (byStatus && stage != lastStage) {
-                        pending += groupHeading(stage, section.entries.count { it.person.pipelineStage == stage })
-                        lastStage = stage
-                    }
-                    // Headings waiting to stay on the same page as what follows them.
-                    val lead = pending + householderHeading(number(n, d.householderCount), e) + householderDetails(e)
-                    pending = mutableListOf()
-                    writeHouseholder(pager, d, e, lead)
-                }
-            }
-        }
-
-        val doc = PdfDocument()
-        try {
-            val total = pager.pages.size
-            pager.pages.forEachIndexed { i, actions ->
-                val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, i + 1).create())
-                val c = page.canvas
-                c.drawColor(Color.WHITE)
-                if (i > 0) continuationHeader(c, d)
-                actions.forEach { it(c) }
-                footer(c, d, i + 1, total)
-                doc.finishPage(page)
-            }
-            doc.writeTo(out)
-        } finally {
-            doc.close()
-        }
-    }
-
-    /** One householder: [lead] (its headings and details), then its visit records when the report includes them. */
-    private fun writeHouseholder(pager: Pager, d: HouseholderReportData, e: HouseholderReportEntry, lead: List<Block>) {
-        val historyLabel = textBlock(
-            "VISIT RECORDS (${e.visits.size})", paint(8.5f, bold = true, color = MUTED, letterSpacingPt = 0.8f),
-            padTop = 2f, padBottom = 3f, indent = 2f,
-        )
-        if (e.visits.isEmpty()) {
-            pager.together(lead + historyLabel + textBlock("No visit records.", paint(9.5f, color = MUTED), padBottom = 12f, indent = 2f))
-            return
-        }
-        e.visits.forEachIndexed { i, v ->
-            val heading = textBlock(visitHeading(v, e.visits.size - i), paint(10f, bold = true, color = BRAND), padTop = 2f, padBottom = 3f, indent = 2f)
-            val rows = visitReportFields(v, d.names).flatMap { labelValueRows(it.label, it.value, 130f, paint(9.5f)) }
-            val first = if (i == 0) lead + historyLabel else emptyList()
-            val visitH = (listOf(heading) + rows).sumOf { it.height.toDouble() }
-            if (visitH <= (PAGE_H - MT - MB - FOOTER_H - CONT_HEADER_H) * 0.6) {
-                pager.together(first + heading + rows + gap(7f))
-            } else {
-                // Too long to keep on one page: the headings stay with the first rows and the rest flows on.
-                pager.together(first + heading + rows.take(2))
-                rows.drop(2).forEach { pager.add(it) }
-                pager.add(gap(7f))
-            }
-        }
-        pager.add(gap(8f))
-    }
+    /** The report of [d]: with its visits, the House Holder Record with Visit History; otherwise the records table. */
+    fun write(d: HouseholderReportData, out: OutputStream) =
+        if (d.withVisits) writeVisitHistory(visitHistoryOf(d), out) else writeRecordTable(d, out)
 
     // ================================================================== House Holder Records (records only)
     //
@@ -595,6 +165,154 @@ object HouseholderReportPdf {
                 if (pages.size > 1) {
                     val l = hhrLayout("Page ${i + 1} of ${pages.size}", hhrPaint(size = 8f, color = 0xFF616161.toInt()), HHR_W, Layout.Alignment.ALIGN_OPPOSITE)
                     c.drawLayout(l, HHR_M, LETTER_H - HHR_M - l.height + 4f)
+                }
+                doc.finishPage(page)
+            }
+            val bytes = java.io.ByteArrayOutputStream().also { doc.writeTo(it) }.toByteArray()
+            out.write(PdfLinks.add(bytes, links))
+        } finally {
+            doc.close()
+        }
+    }
+
+    // ================================================================== House Holder Record with Visit History
+    //
+    // The reference "HOUSE HOLDER RECORD WITH VISIT HISTORYnow.docx": US Letter portrait, half-inch margins, a narrow
+    // sans-serif at 12 pt in black, single spacing. The centred bold title; Date / Assigned Publisher / Status /
+    // Congregation Role / Field Service Group / Province / Municipality / Barangay; then each householder numbered, with
+    // Name, its details, VISIT HISTORY and a plain grid (Date | Time | Visit Status | Remarks / Topic | Visited By), the
+    // visit count and how long ago it was last visited; the SUMMARY at the end. The rules are in VisitHistoryFormat.kt
+    // (the Ministry Coordinates Tracker has the same).
+    //
+    // A householder's name, details, VISIT HISTORY, the column header and the first visit stay together; when a table
+    // continues on a new page its column header is drawn again at the top. Rows never split. A record's coordinates are a
+    // Google Maps link (added by PdfLinks).
+
+    /** One 12 pt Word line, single spacing. */
+    private const val HV_LINE_H = 13.8f
+    private const val HV_M = 36f
+    private const val HV_W = HV_PAGE_W - HV_M * 2
+
+    private fun hvPaint(bold: Boolean = false, size: Float = HV_FONT_SIZE, color: Int = Color.BLACK) = hhrPaint(bold, size, color)
+
+    /** One line of text (at least a 12 pt Word line high), starting [indent] points in. */
+    private fun hvText(text: String, bold: Boolean = false, centre: Boolean = false, indent: Float = 0f, size: Float = HV_FONT_SIZE): Block {
+        val l = hhrLayout(text, hvPaint(bold, size), HV_W - indent, if (centre) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+        return Block(maxOf(HV_LINE_H, l.height.toFloat())) { c, y -> c.drawLayout(l, HV_M + indent, y) }
+    }
+
+    /** "Label: value" with the value a Google Maps link (its area is passed to [onLink] when drawn). */
+    private fun hvLinkPair(label: String, value: String, url: String, indent: Float, onLink: (Float, Float, Float, Float, String) -> Unit): Block {
+        val head = "$label: "
+        val p = hvPaint()
+        val headW = Layout.getDesiredWidth(head, p)
+        val l = hhrLayout(value, hvPaint(color = HHR_LINK), HV_W - indent - headW)
+        val h = maxOf(HV_LINE_H, l.height.toFloat())
+        val headL = hhrLayout(head, p, headW + 1f)
+        return Block(h) { c, y ->
+            c.drawLayout(headL, HV_M + indent, y)
+            c.drawLayout(l, HV_M + indent + headW, y)
+            onLink(HV_M + indent + headW, y, HV_M + indent + headW + l.width.toFloat().coerceAtMost(Layout.getDesiredWidth(value, l.paint) + 1f), y + l.height, url)
+        }
+    }
+
+    /** "1." a quarter inch in, then "Name: …" in bold at half an inch. */
+    private fun hvNameLine(number: Int, name: String): Block {
+        val n = hhrLayout("$number.", hvPaint(), HV_INDENT - HV_NUMBER_INDENT)
+        val l = hhrLayout("Name: $name", hvPaint(bold = true), HV_W - HV_INDENT)
+        return Block(maxOf(HV_LINE_H, l.height.toFloat())) { c, y ->
+            c.drawLayout(n, HV_M + HV_NUMBER_INDENT, y)
+            c.drawLayout(l, HV_M + HV_INDENT, y)
+        }
+    }
+
+    /** One grid row of the visit table, half an inch in; the header row is bold and centred. */
+    private fun hvRow(cells: List<String>, header: Boolean = false): Block {
+        val widths = hvColumnPoints
+        val p = hvPaint(bold = header)
+        val align = if (header) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+        val layouts = cells.mapIndexed { i, t -> hhrLayout(t, p, widths[i] - HHR_PAD_H * 2, align) }
+        val h = layouts.maxOf { it.height }.toFloat() + 2f
+        return Block(h) { c, y ->
+            var x = HV_M + HV_INDENT
+            layouts.forEachIndexed { i, l ->
+                c.drawRect(x, y, x + widths[i], y + h, hhrGrid)
+                c.drawLayout(l, x + HHR_PAD_H, y + 1f)
+                x += widths[i]
+            }
+        }
+    }
+
+    /** The "House Holder Record with Visit History" PDF (Householder Records with Visit Records). */
+    fun writeVisitHistory(r: HvReport, out: OutputStream) {
+        val pages = mutableListOf<MutableList<(Canvas) -> Unit>>()
+        val links = mutableListOf<PdfLink>()
+        var drawing = 0
+        val onLink = { l: Float, t: Float, rt: Float, b: Float, url: String -> links += PdfLink(drawing, l, t, rt, b, url) }
+        val top = HV_M
+        val bottom = HV_PAGE_H - HV_M - HHR_FOOTER_H
+        var y = top
+        // The column header of the visit table being drawn, repeated at the top of a new page.
+        var running: Block? = null
+        fun place(b: Block) { val at = y; pages.last().add { c -> b.draw(c, at) }; y += b.height }
+        fun newPage() { pages.add(mutableListOf()); y = top; running?.let { place(it) } }
+        fun add(b: Block) { if (y > top && y + b.height > bottom) newPage(); place(b) }
+        fun together(blocks: List<Block>) {
+            if (y > top && y + blocks.sumOf { it.height.toDouble() }.toFloat() > bottom) newPage()
+            blocks.forEach { place(it) }
+        }
+        val blank = gap(HV_LINE_H)
+
+        fun householder(e: HvEntry, number: Int) {
+            val rows = e.rows(r.names).map { hvRow(it) }
+            val lead = mutableListOf(hvNameLine(number, reportName(e.person)))
+            e.details.forEach { (k, v) ->
+                val url = if (k == "Coordinates") e.mapsUrl else null
+                lead += if (url != null) hvLinkPair(k, v, url, HV_INDENT, onLink) else hvText("$k: $v", indent = HV_INDENT)
+            }
+            lead += blank
+            lead += hvText(HV_HISTORY_TITLE, bold = true, centre = true, indent = HV_INDENT)
+            if (rows.isEmpty()) lead += hvText(HV_NO_VISITS, indent = HV_INDENT) else { lead += hvRow(hvColumns, header = true); lead += rows.first() }
+            together(lead)
+            running = hvRow(hvColumns, header = true)
+            rows.drop(1).forEach { add(it) }
+            running = null
+            together(listOf(hvText(e.visitCountLine, indent = HV_INDENT), hvText(e.lastVisitedLine(r.date), indent = HV_INDENT)))
+        }
+
+        newPage()
+        add(hvText(HV_TITLE, bold = true, centre = true, size = HV_TITLE_SIZE))
+        add(blank)
+        r.headerLines().forEach { (k, v) -> add(hvText("$k: $v", bold = k == "Assigned Publisher")) }
+        add(blank)
+        add(blank)
+        if (r.entries.isEmpty() && (!r.consolidated || r.blocks.isEmpty())) {
+            add(hvText("No householders are included in this report."))
+        } else {
+            r.blocks.forEachIndexed { bi, b ->
+                if (bi > 0) { add(blank); add(blank) }
+                if (r.consolidated) together(b.publisherLines.map { (k, v) -> hvText("$k: $v", bold = k == "Assigned Publisher") } + blank)
+                if (b.entries.isEmpty()) add(hvText("No householder records.", indent = HV_INDENT))
+                b.entries.forEachIndexed { i, e ->
+                    if (i > 0) { add(blank); add(blank) }
+                    householder(e, i + 1)
+                }
+            }
+        }
+        add(blank)
+        together(listOf(hvText(HV_SUMMARY_TITLE, bold = true)) + hvSummaryLines(r.people).map { hvText(it) })
+
+        val doc = PdfDocument()
+        try {
+            pages.forEachIndexed { i, actions ->
+                drawing = i
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(HV_PAGE_W, HV_PAGE_H, i + 1).create())
+                val c = page.canvas
+                c.drawColor(Color.WHITE)
+                actions.forEach { it(c) }
+                if (pages.size > 1) {
+                    val l = hhrLayout("Page ${i + 1} of ${pages.size}", hhrPaint(size = 8f, color = 0xFF616161.toInt()), HV_W, Layout.Alignment.ALIGN_OPPOSITE)
+                    c.drawLayout(l, HV_M, HV_PAGE_H - HV_M - l.height + 4f)
                 }
                 doc.finishPage(page)
             }
