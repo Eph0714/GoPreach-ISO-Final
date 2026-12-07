@@ -850,6 +850,14 @@
     "date": "2026-12-06",
     "notes": "Barangay names are spelled as in the official list: Osmeña (not \"Osme A\"), Ocao-Capiniaan, Ipil-Cuneg, Pilar D. Galima, District III and others.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.74",
+    "versionCode": 307,
+    "date": "2026-12-07",
+    "notes": "Householder Records with Visit Records now prints the House Holder Record with Visit History: each publisher's Status and Congregation Role, every householder's details, a Date / Time / Visit Status / Remarks / Visited By table, visit count, Last Visited and a summary (Letter paper).",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
