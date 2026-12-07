@@ -231,7 +231,8 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
         if (opKey && result.status === 'ok') await store.secPut('cop', opKey, req.personId, { result, at: Date.now() }).catch((e) => console.error('op id not saved', e.message));
       } catch (e) {
         console.error('push op failed', collection, id, e);
-        results.push({ collection, id, status: 'invalid', reason: 'Server error' });
+        // A problem on this side, not in the change: "retry" tells the apps to keep it queued and send it again (the opId keeps that safe).
+        results.push({ collection, id, status: 'invalid', reason: 'Server error', retry: true });
       }
     }
     res.json({ results });

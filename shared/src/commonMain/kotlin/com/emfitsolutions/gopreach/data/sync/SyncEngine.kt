@@ -25,6 +25,8 @@ data class SyncReport(
     val downloaded: Int = 0,
     /** Set when the network or server was unreachable; queued edits are kept for the next attempt. */
     val transportError: String? = null,
+    /** Changes the server could not apply because of its own problem: still queued, sent again after a back-off. */
+    val retryLater: Int = 0,
 )
 
 /**
@@ -76,6 +78,7 @@ class SyncEngine(
     suspend fun flushOutbox(): SyncReport {
         var uploaded = 0
         var rejected = 0
+        var retryLater = 0
         for (batch in queueDao.getAllPending().chunked(batchSize)) {
             val ops = batch.map { it.toPushOp() }
             val results = try {
@@ -84,7 +87,7 @@ class SyncEngine(
                 throw e
             } catch (e: SyncTransportException) {
                 batch.forEach { queueDao.recordFailure(it.id, e.message ?: "Network error") }
-                return SyncReport(uploaded, rejected, transportError = e.message)
+                return SyncReport(uploaded, rejected, transportError = e.message, retryLater = retryLater)
             }
             batch.forEachIndexed { i, pending ->
                 val result = results.getOrNull(i)
@@ -98,6 +101,11 @@ class SyncEngine(
                         }
                         uploaded++
                     }
+                    // A problem on the server's side, not in the change: the server rolled that write back, so it is kept and sent again.
+                    result.retry -> {
+                        queueDao.recordFailure(pending.id, "${result.reason ?: "Server error"}: will be sent again")
+                        retryLater++
+                    }
                     else -> {
                         queueDao.markPermanentFailure(pending.id, "${result.status}: ${result.reason ?: "rejected"}")
                         rejected++
@@ -105,7 +113,7 @@ class SyncEngine(
                 }
             }
         }
-        return SyncReport(uploaded, rejected)
+        return SyncReport(uploaded, rejected, retryLater = retryLater)
     }
 
     suspend fun pull(): SyncReport = cursorLock.withLock {

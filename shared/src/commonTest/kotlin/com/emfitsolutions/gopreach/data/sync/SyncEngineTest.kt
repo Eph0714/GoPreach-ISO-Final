@@ -119,6 +119,21 @@ class SyncEngineTest {
         assertTrue(op.lastError!!.contains("Other congregation"))
     }
 
+    @Test fun serverErrorMarkedRetryStaysQueuedAndIsSentAgainLater() = runTest {
+        var calls = 0
+        api.pushResults = { if (calls++ < 6) PushResult(it.collection, it.id, "invalid", reason = "Server error", retry = true) else PushResult(it.collection, it.id, "ok") }
+        queueSet("people", "juan", """{"id":"juan"}""")
+        repeat(6) {
+            val report = engine.syncOnce()
+            assertEquals(1, report.retryLater)
+            assertEquals(0, report.rejected)
+            assertTrue(!queue.ops.single().isPermanentFailure, "a server-side problem never makes it a permanent failure")
+        }
+        val done = engine.syncOnce()
+        assertEquals(1, done.uploaded)
+        assertTrue(queue.ops.isEmpty())
+    }
+
     @Test fun networkFailureKeepsTheQueueAndSkipsDownload() = runTest {
         queueSet("people", "juan", """{"id":"juan"}""")
         api.down = true

@@ -45,7 +45,6 @@ import { groupMembersOf } from './ministryScope.js';
 export const LINK_REQUEST_MS = 7 * 86_400_000;
 export const REF_MS = 30 * 60_000;
 export const PRIVILEGE_TTL_MS = 7 * 86_400_000;
-const MAX_PENDING_PER_PERSON = 3;
 /** Housekeeping (server.js, hourly): link requests 30 days after their last change, replayed-write results 90 days. */
 export const LINK_KEEP_MS = 30 * 86_400_000;
 export const OP_RESULT_KEEP_MS = 90 * 86_400_000;
@@ -194,9 +193,17 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       // Sign-up is only for a publisher record without a username: anyone else signs in (or uses Forgot password).
       if (purpose === 'signup' && (await store.getAccount(personId))) return res.status(409).json({ error: 'account-exists' });
       const now = Date.now();
-      const pending = (await store.secList('clink', personId, { limit: 50 })).filter((r) => r.data.status === 'pending' && r.data.expiresAt > now);
-      if (pending.length >= MAX_PENDING_PER_PERSON) return res.status(429).json({ error: 'too-many-requests' });
       const info = sec.deviceInfo(req.body?.device);
+      // No cap per publisher: a cap let anyone block a publisher's own link by filling it, and it refused real devices (a web page that lost its request
+      // retried until it hit it). Abuse is held back by the per-address limit on this endpoint. The same device asking again (a retry, a reloaded web
+      // page, the app reinstalled) replaces its own earlier request, so the officers see one request per device.
+      if (info.deviceId) {
+        for (const r of await store.secList('clink', personId, { limit: 200 })) {
+          if (r.data.status === 'pending' && r.data.expiresAt > now && r.data.device?.deviceId === info.deviceId && purposeOf(r.data) === purpose) {
+            await store.secPut('clink', r.id, personId, { ...r.data, status: 'cancelled', decidedBy: 'replaced', decidedAt: now });
+          }
+        }
+      }
       const pollToken = randomBytes(32).toString('base64url');
       const id = newId();
       const data = { status: 'pending', purpose, pollHash: sha256(pollToken), device: info, ip: req.ip ?? null, createdAt: now, expiresAt: now + LINK_REQUEST_MS, decidedBy: null, decidedAt: null, sessionId: null };

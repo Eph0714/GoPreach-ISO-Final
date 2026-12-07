@@ -69,6 +69,8 @@ data class PushResult(
     val version: Long? = null,
     val seq: Long? = null,
     val reason: String? = null,
+    /** The server could not apply it because of a problem on its side (not in the change): keep it queued and send it again. */
+    val retry: Boolean = false,
 ) {
     val isOk get() = status == "ok"
 }

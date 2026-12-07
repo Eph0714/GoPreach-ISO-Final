@@ -51,6 +51,7 @@ class SyncWorker(
         val failed = if (report.transportError != null) 1 else 0
         if (report.transportError == null) syncStatusCenter.onSyncFinished(report.uploaded, report.rejected, isManual)
         setProgress(workDataOf(KEY_UPLOADED to report.uploaded, KEY_FAILED to failed + report.rejected, KEY_TOTAL to report.uploaded + failed + report.rejected, KEY_FINISHED to true))
-        return if (report.transportError != null) Result.retry() else Result.success()
+        // A transport error or changes the server asked to send again: WorkManager retries with its exponential back-off.
+        return if (report.transportError != null || report.retryLater > 0) Result.retry() else Result.success()
     }
 }

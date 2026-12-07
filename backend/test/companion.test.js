@@ -488,3 +488,50 @@ test('Security Login: the linked app checks the GoPreach username and password, 
   const juan = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, (await login('go0001', 'Overseer1')).accessToken);
   assert.equal((await post('/v1/companion/credentials/verify', { username: 'juan', password: 'Whatever1' }, juan.accessToken)).status, 404);
 });
+
+test('a device asking again replaces its own waiting request; there is no cap of 3 per publisher (nobody can block a link by filling it)', async () => {
+  const m = await (await post('/v1/public/companion/match', { firstName: 'Maria', lastName: 'Santos' })).json();
+  const ref = m.candidates.find((c) => c.congregation === 'Bayombong Congregation').ref;
+  const ask = async (id) => post('/v1/public/companion/link-request', { ref, device: { ...device, id, name: 'Ministry Coordinates Tracker (web)', type: 'web' } });
+  const status = async (r) => (await (await post('/v1/public/companion/link-status', { requestId: r.requestId, pollToken: r.pollToken })).json()).status;
+
+  // The same browser four times (a retry, a reloaded page): never refused, and only the newest stays waiting.
+  const tries = [];
+  for (let i = 0; i < 4; i++) {
+    const res = await ask('web-browser-1');
+    assert.equal(res.status, 201);
+    tries.push(await res.json());
+  }
+  assert.deepEqual(await Promise.all(tries.map(status)), ['cancelled', 'cancelled', 'cancelled', 'pending']);
+  const sec = await login('sec001', 'Secretary1');
+  assert.equal((await getJ('/v1/companion/link-requests', sec.accessToken)).body.requests.filter((x) => x.personId === 'maria1').length, 1, 'officers see one request, not four');
+
+  // Other devices are never refused for the number already waiting (the old cap was 3), and each one waits on its own.
+  for (let i = 2; i <= 6; i++) assert.equal((await ask(`phone-${i}`)).status, 201);
+  assert.equal((await getJ('/v1/companion/link-requests', sec.accessToken)).body.requests.filter((x) => x.personId === 'maria1').length, 6);
+  assert.equal((await ask('web-browser-1')).status, 201);
+  assert.equal((await getJ('/v1/companion/link-requests', sec.accessToken)).body.requests.filter((x) => x.personId === 'maria1').length, 6, 'the browser replaced its own');
+});
+
+test('a server error on one change is answered "retry" (kept queued by the apps); sending it again applies it once', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const op = { collection: 'interestedPeople/hh_juan/visits', id: 'v_mct_retry', op: 'set', opId: 'op-retry-000001',
+    data: { interestedPersonId: 'hh_juan', visitDate: Date.UTC(2026, 11, 7), outcome: 'CALL_AGAIN', createdByPersonId: 'juan01', publisherPersonId: 'juan01' } };
+  const real = store.transaction.bind(store);
+  store.transaction = async () => { throw new Error('database busy'); };
+  let r;
+  try {
+    r = await (await post('/v1/sync/push', { ops: [op] }, linked.accessToken)).json();
+  } finally {
+    store.transaction = real;
+  }
+  assert.equal(r.results[0].retry, true);
+  assert.equal(await store.get(op.collection, op.id), null, 'nothing written');
+  const again = await (await post('/v1/sync/push', { ops: [op] }, linked.accessToken)).json();
+  assert.equal(again.results[0].status, 'ok');
+  const v = (await store.get(op.collection, op.id)).version;
+  const third = await (await post('/v1/sync/push', { ops: [op] }, linked.accessToken)).json();
+  assert.equal(third.results[0].replayed, true);
+  assert.equal((await store.get(op.collection, op.id)).version, v, 'never applied twice');
+});
