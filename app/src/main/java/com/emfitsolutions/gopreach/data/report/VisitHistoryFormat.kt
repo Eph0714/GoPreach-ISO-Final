@@ -20,45 +20,54 @@ import java.util.Locale
 import java.util.TimeZone
 
 /*
- * The House Holder Record with Visit History report (Householder Records with Visit Records), as the reference
+ * The House Holder Record with Visit History report (Householder Records with Visit Records), exactly as the reference
  * "HOUSE HOLDER RECORD WITH VISIT HISTORYnow.docx" lays it out. The same rules are in the Ministry Coordinates
  * Tracker's visit_history_format.dart, so both apps print the same report from the same records:
  *
- *   HOUSE HOLDER RECORD WITH VISIT HISTORY          (centred, bold)
+ *   HOUSE HOLDER RECORD WITH VISIT HISTORY          (centred, bold, 14 pt)
  *   Date: 12/07/2026
  *   Assigned Publisher: EPHRAIM FERNANDEZ           (bold)
  *   Status: Auxiliary Pioneer                       (the publisher's classification)
  *   Congregation Role: Group Assistant
- *   Field Service Group: Group 5
+ *   Field Service Group: FS GROUP 5
  *   Province: … / Municipality: … / Barangay: …
  *
- *   1. Name: EULISIS DANAO                          (bold)
- *        Status / Location / Coordinates / Gender / Language / Literature Placed
- *                        VISIT HISTORY              (centred, bold)
- *        Date | Time | Visit Status | Remarks / Topic | Visited By     (a plain grid, latest visit first)
- *        Visit count: 3
- *        Last Visited: 9 days ago
+ * 1. Name: EULISIS DANAO                            (bold; the number hangs in the margin)
+ *    Status / Location / Coordinates / Gender / Language / Literature Placed
  *
- *   SUMMARY:  Searching / Return Visit / Bible Study
+ *    Visit History                                  (bold)
+ *    Date | Time | Visit Status | Remarks/ Topic | Visited By     (a plain grid, every cell centred, latest visit first)
+ *    Visit count: 3
+ *    Last Visited: 9 days ago
+ *    ----------------------------------------------------------   (a line of dashes between householders)
  *
- * US Letter, portrait, half-inch margins, a narrow sans-serif at 12 pt in black, single line spacing. In an FS Group
- * report of several publishers the Assigned Publisher / Status / Congregation Role lines head each publisher's records
- * instead. Status and Congregation Role are printed only when they are known.
+ *    -----------------------No Visit history-----------------------   (a householder without visits)
+ *
+ *                                                          SUMMARY:   (right-aligned)
+ *                                    Searching / Return Visit / Bible Study
+ *
+ * US Letter, portrait, half-inch margins, a narrow sans-serif at 12 pt in black, single line spacing; the details,
+ * table and lines are 0.1" in. In an FS Group report of several publishers the Assigned Publisher / Status /
+ * Congregation Role lines head each publisher's records instead. Status and Congregation Role are printed only when
+ * they are known.
  */
 
 const val HV_TITLE = "HOUSE HOLDER RECORD WITH VISIT HISTORY"
-const val HV_HISTORY_TITLE = "VISIT HISTORY"
-val hvColumns = listOf("Date", "Time", "Visit Status", "Remarks / Topic", "Visited By")
+const val HV_HISTORY_TITLE = "Visit History"
+val hvColumns = listOf("Date", "Time", "Visit Status", "Remarks/ Topic", "Visited By")
 
-/** The column widths in twentieths of a point: the template's 7" table, with more room for the remarks. */
-val hvColumnTwips = listOf(1500, 1250, 1700, 3600, 2031)
+/** The column widths in twentieths of a point, exactly as the template's table. */
+val hvColumnTwips = listOf(1418, 1559, 3725, 2016, 1935)
 val hvColumnPoints: List<Float> get() = hvColumnTwips.map { it / 20f }
 
-/** The householder's details, VISIT HISTORY and the table are indented half an inch (the template's 709 twips). */
-const val HV_INDENT = 709 / 20f
+/** The householder's name, details, Visit History, counts and dashed lines start 142 twips in (the template's indent). */
+const val HV_INDENT = 142 / 20f
 
-/** The list number sits a quarter inch in; "Name:" starts at half an inch. */
-const val HV_NUMBER_INDENT = 18f
+/** The table starts 137 twips in (the template's table indent). */
+const val HV_TABLE_INDENT = 137 / 20f
+
+/** The list number hangs a quarter inch left of the name (Word's 360-twip hanging indent), into the margin. */
+const val HV_NUMBER_INDENT = (142 - 360) / 20f
 
 /** US Letter, portrait, in points. */
 const val HV_PAGE_W = 612
@@ -67,8 +76,20 @@ const val HV_PAGE_H = 792
 const val HV_FONT_SIZE = 12f
 const val HV_TITLE_SIZE = 14f
 const val HV_NOT_RECORDED = "—"
-const val HV_NO_VISITS = "No visit history recorded."
+const val HV_NO_VISITS = "No Visit history"
 const val HV_SUMMARY_TITLE = "SUMMARY:"
+
+/** The blank lines between the header and the first householder. */
+const val HV_BLANK_LINES_AFTER_HEADER = 3
+
+/** "-----…" as many dashes as fill [width] points, each [dash] points wide. */
+fun hvDashLine(width: Float, dash: Float): String = "-".repeat((width / dash).toInt().coerceIn(3, 1000))
+
+/** "-----No Visit history-----": the words in the middle of a line of dashes [width] points wide. */
+fun hvNoVisitsLine(width: Float, dash: Float, textWidth: Float): String {
+    val side = "-".repeat(((width - textWidth) / 2 / dash).toInt().coerceIn(3, 1000))
+    return side + HV_NO_VISITS + side
+}
 
 private fun oneLine(s: String?): String = s.orEmpty().trim().replace(Regex("\\s+"), " ")
 
@@ -88,7 +109,7 @@ fun hvCell(s: String?): String {
  * A remark longer than this continues on the next row of the table (its other cells blank), so that a row is never
  * taller than a page and nothing is cut.
  */
-const val HV_CHUNK_CHARS = 500
+const val HV_CHUNK_CHARS = 300
 
 /** The remark on one line, in pieces of at most [HV_CHUNK_CHARS] characters, broken at spaces. */
 fun hvChunks(s: String?): List<String> {

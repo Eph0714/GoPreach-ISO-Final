@@ -37,11 +37,16 @@ class VisitHistoryFormatTest {
         Visit(id = id, interestedPersonId = "x", visitDate = time, visitTime = time, outcome = o, topicDiscussed = remarks, visitedByNames = by, publisherPersonId = "pub1")
 
     @Test
-    fun theTableColumnsFillTheTemplatesSevenInchTable() {
+    fun theTitleColumnsWidthsIndentsAndDashedLinesAreExactlyTheTemplates() {
         assertEquals("HOUSE HOLDER RECORD WITH VISIT HISTORY", HV_TITLE)
-        assertEquals(listOf("Date", "Time", "Visit Status", "Remarks / Topic", "Visited By"), hvColumns)
-        assertEquals(10081, hvColumnTwips.sum())
-        assertTrue(HV_INDENT + hvColumnPoints.sum() <= 7.5f * 72)
+        assertEquals("Visit History", HV_HISTORY_TITLE)
+        assertEquals(listOf("Date", "Time", "Visit Status", "Remarks/ Topic", "Visited By"), hvColumns)
+        assertEquals(listOf(1418, 1559, 3725, 2016, 1935), hvColumnTwips)
+        assertTrue(HV_TABLE_INDENT + hvColumnPoints.sum() <= 7.5f * 72)
+        assertEquals(7.1f, HV_INDENT, 1e-4f)
+        assertEquals(-10.9f, HV_NUMBER_INDENT, 1e-4f)
+        assertEquals("-".repeat(33), hvDashLine(100f, 3f))
+        assertEquals("-".repeat(15) + "No Visit history" + "-".repeat(15), hvNoVisitsLine(100f, 2f, 40f))
         assertEquals(612, HV_PAGE_W)
         assertEquals(792, HV_PAGE_H)
     }

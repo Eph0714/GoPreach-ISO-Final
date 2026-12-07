@@ -177,14 +177,15 @@ object HouseholderReportPdf {
 
     // ================================================================== House Holder Record with Visit History
     //
-    // The reference "HOUSE HOLDER RECORD WITH VISIT HISTORYnow.docx": US Letter portrait, half-inch margins, a narrow
-    // sans-serif at 12 pt in black, single spacing. The centred bold title; Date / Assigned Publisher / Status /
-    // Congregation Role / Field Service Group / Province / Municipality / Barangay; then each householder numbered, with
-    // Name, its details, VISIT HISTORY and a plain grid (Date | Time | Visit Status | Remarks / Topic | Visited By), the
-    // visit count and how long ago it was last visited; the SUMMARY at the end. The rules are in VisitHistoryFormat.kt
-    // (the Ministry Coordinates Tracker has the same).
+    // Exactly the reference "HOUSE HOLDER RECORD WITH VISIT HISTORYnow.docx": US Letter portrait, half-inch margins, a
+    // narrow sans-serif at 12 pt in black, single spacing. The centred bold title; Date / Assigned Publisher / Status /
+    // Congregation Role / Field Service Group / Province / Municipality / Barangay; then each householder numbered (the
+    // number in the margin), with Name, its details, "Visit History" and a plain grid of centred cells (Date | Time |
+    // Visit Status | Remarks/ Topic | Visited By), the visit count, how long ago it was last visited and a line of dashes;
+    // a householder without visits gets "-----No Visit history-----" instead; the right-aligned SUMMARY at the end. The
+    // rules are in VisitHistoryFormat.kt (the Ministry Coordinates Tracker has the same).
     //
-    // A householder's name, details, VISIT HISTORY, the column header and the first visit stay together; when a table
+    // A householder's name, details, Visit History, the column header and the first visit stay together; when a table
     // continues on a new page its column header is drawn again at the top. Rows never split. A record's coordinates are a
     // Google Maps link (added by PdfLinks).
 
@@ -196,8 +197,14 @@ object HouseholderReportPdf {
     private fun hvPaint(bold: Boolean = false, size: Float = HV_FONT_SIZE, color: Int = Color.BLACK) = hhrPaint(bold, size, color)
 
     /** One line of text (at least a 12 pt Word line high), starting [indent] points in. */
-    private fun hvText(text: String, bold: Boolean = false, centre: Boolean = false, indent: Float = 0f, size: Float = HV_FONT_SIZE): Block {
-        val l = hhrLayout(text, hvPaint(bold, size), HV_W - indent, if (centre) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+    private fun hvText(
+        text: String,
+        bold: Boolean = false,
+        align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+        indent: Float = 0f,
+        size: Float = HV_FONT_SIZE,
+    ): Block {
+        val l = hhrLayout(text, hvPaint(bold, size), HV_W - indent, align)
         return Block(maxOf(HV_LINE_H, l.height.toFloat())) { c, y -> c.drawLayout(l, HV_M + indent, y) }
     }
 
@@ -206,17 +213,19 @@ object HouseholderReportPdf {
         val head = "$label: "
         val p = hvPaint()
         val headW = Layout.getDesiredWidth(head, p)
-        val l = hhrLayout(value, hvPaint(color = HHR_LINK), HV_W - indent - headW)
+        val linkP = hvPaint(color = HHR_LINK)
+        val l = hhrLayout(value, linkP, HV_W - indent - headW)
         val h = maxOf(HV_LINE_H, l.height.toFloat())
         val headL = hhrLayout(head, p, headW + 1f)
+        val valueW = minOf(Layout.getDesiredWidth(value, linkP) + 1f, l.width.toFloat())
         return Block(h) { c, y ->
             c.drawLayout(headL, HV_M + indent, y)
             c.drawLayout(l, HV_M + indent + headW, y)
-            onLink(HV_M + indent + headW, y, HV_M + indent + headW + l.width.toFloat().coerceAtMost(Layout.getDesiredWidth(value, l.paint) + 1f), y + l.height, url)
+            onLink(HV_M + indent + headW, y, HV_M + indent + headW + valueW, y + l.height, url)
         }
     }
 
-    /** "1." a quarter inch in, then "Name: …" in bold at half an inch. */
+    /** "1." hanging in the margin, then "Name: …" in bold. */
     private fun hvNameLine(number: Int, name: String): Block {
         val n = hhrLayout("$number.", hvPaint(), HV_INDENT - HV_NUMBER_INDENT)
         val l = hhrLayout("Name: $name", hvPaint(bold = true), HV_W - HV_INDENT)
@@ -226,18 +235,17 @@ object HouseholderReportPdf {
         }
     }
 
-    /** One grid row of the visit table, half an inch in; the header row is bold and centred. */
-    private fun hvRow(cells: List<String>, header: Boolean = false): Block {
+    /** One grid row of the visit table (every cell centred), 137 twips in. */
+    private fun hvRow(cells: List<String>): Block {
         val widths = hvColumnPoints
-        val p = hvPaint(bold = header)
-        val align = if (header) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
-        val layouts = cells.mapIndexed { i, t -> hhrLayout(t, p, widths[i] - HHR_PAD_H * 2, align) }
-        val h = layouts.maxOf { it.height }.toFloat() + 2f
+        val p = hvPaint()
+        val layouts = cells.mapIndexed { i, t -> hhrLayout(t, p, widths[i] - HHR_PAD_H * 2, Layout.Alignment.ALIGN_CENTER) }
+        val h = layouts.maxOf { it.height }.toFloat() + HHR_PAD_V * 2
         return Block(h) { c, y ->
-            var x = HV_M + HV_INDENT
+            var x = HV_M + HV_TABLE_INDENT
             layouts.forEachIndexed { i, l ->
                 c.drawRect(x, y, x + widths[i], y + h, hhrGrid)
-                c.drawLayout(l, x + HHR_PAD_H, y + 1f)
+                c.drawLayout(l, x + HHR_PAD_H, y + HHR_PAD_V)
                 x += widths[i]
             }
         }
@@ -262,6 +270,10 @@ object HouseholderReportPdf {
             blocks.forEach { place(it) }
         }
         val blank = gap(HV_LINE_H)
+        val lineW = HV_W - HV_INDENT
+        val dashW = hvPaint().measureText("-")
+        val dashes = hvDashLine(lineW, dashW)
+        val noVisits = hvNoVisitsLine(lineW, dashW, hvPaint().measureText(HV_NO_VISITS))
 
         fun householder(e: HvEntry, number: Int) {
             val rows = e.rows(r.names).map { hvRow(it) }
@@ -271,21 +283,30 @@ object HouseholderReportPdf {
                 lead += if (url != null) hvLinkPair(k, v, url, HV_INDENT, onLink) else hvText("$k: $v", indent = HV_INDENT)
             }
             lead += blank
-            lead += hvText(HV_HISTORY_TITLE, bold = true, centre = true, indent = HV_INDENT)
-            if (rows.isEmpty()) lead += hvText(HV_NO_VISITS, indent = HV_INDENT) else { lead += hvRow(hvColumns, header = true); lead += rows.first() }
+            if (rows.isEmpty()) {
+                lead += hvText(noVisits, indent = HV_INDENT)
+                together(lead)
+                return
+            }
+            lead += blank
+            lead += hvText(HV_HISTORY_TITLE, bold = true, indent = HV_INDENT)
+            lead += hvRow(hvColumns)
+            lead += rows.first()
             together(lead)
-            running = hvRow(hvColumns, header = true)
+            running = hvRow(hvColumns)
             rows.drop(1).forEach { add(it) }
             running = null
-            together(listOf(hvText(e.visitCountLine, indent = HV_INDENT), hvText(e.lastVisitedLine(r.date), indent = HV_INDENT)))
+            together(listOf(
+                hvText(e.visitCountLine, indent = HV_INDENT),
+                hvText(e.lastVisitedLine(r.date), indent = HV_INDENT),
+                hvText(dashes, indent = HV_INDENT),
+            ))
         }
 
         newPage()
-        add(hvText(HV_TITLE, bold = true, centre = true, size = HV_TITLE_SIZE))
-        add(blank)
+        add(hvText(HV_TITLE, bold = true, align = Layout.Alignment.ALIGN_CENTER, size = HV_TITLE_SIZE))
         r.headerLines().forEach { (k, v) -> add(hvText("$k: $v", bold = k == "Assigned Publisher")) }
-        add(blank)
-        add(blank)
+        repeat(HV_BLANK_LINES_AFTER_HEADER) { add(blank) }
         if (r.entries.isEmpty() && (!r.consolidated || r.blocks.isEmpty())) {
             add(hvText("No householders are included in this report."))
         } else {
@@ -294,13 +315,15 @@ object HouseholderReportPdf {
                 if (r.consolidated) together(b.publisherLines.map { (k, v) -> hvText("$k: $v", bold = k == "Assigned Publisher") } + blank)
                 if (b.entries.isEmpty()) add(hvText("No householder records.", indent = HV_INDENT))
                 b.entries.forEachIndexed { i, e ->
-                    if (i > 0) { add(blank); add(blank) }
+                    if (i > 0) add(blank)
                     householder(e, i + 1)
                 }
             }
         }
         add(blank)
-        together(listOf(hvText(HV_SUMMARY_TITLE, bold = true)) + hvSummaryLines(r.people).map { hvText(it) })
+        add(blank)
+        val right = Layout.Alignment.ALIGN_OPPOSITE
+        together(listOf(hvText(HV_SUMMARY_TITLE, bold = true, align = right)) + hvSummaryLines(r.people).map { hvText(it, align = right) })
 
         val doc = PdfDocument()
         try {
