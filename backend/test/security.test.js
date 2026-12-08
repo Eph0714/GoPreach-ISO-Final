@@ -739,6 +739,38 @@ test('recovery: e-mail code, then a 24-hour wait, then a new password; every ses
   } finally { w.close(); }
 });
 
+test('recovery done from a device signed in as the same person keeps that device signed in; every other one ends', async () => {
+  const w = await world();
+  try {
+    const mine = await w.signIn('ana001', dev('mct-1', 'Ministry Coordinates Tracker'));
+    const other = await w.signIn('ana001', dev('dev-2', 'Ana tablet'));
+    const ben = await w.signIn('ben001', dev('ben-1', 'Ben phone'));
+    await w.post('/v1/security/recovery-email', { email: 'ana@example.org' }, mine.accessToken);
+    assert.equal((await w.post('/v1/security/recovery-email/verify', { code: /(\d{6})/.exec(w.sent.at(-1).text)[1] }, mine.accessToken)).status, 200);
+    const recover = async (token) => {
+      const req = await (await w.post('/v1/public/recovery/request', { username: 'ana' })).json();
+      const at = { requestId: req.requestId, pollToken: req.pollToken };
+      assert.equal((await w.post('/v1/public/recovery/verify', { ...at, code: /(\d{6})/.exec(w.sent.at(-1).text)[1] })).status, 200);
+      await readyNow(w, req.requestId);
+      const done = await w.post('/v1/public/recovery/complete', { ...at, newPassword: 'Brand-new-1' }, token);
+      assert.equal(done.status, 200);
+      return done.json();
+    };
+    const kept = await recover(mine.accessToken);
+    assert.ok(kept.accessToken && kept.refreshToken, 'fresh tokens for the device that asked');
+    assert.equal((await w.get('/v1/security/status', kept.accessToken)).status, 200, 'that device is still signed in');
+    assert.equal((await w.get('/v1/security/status', other.accessToken)).status, 401, 'every other device is signed out');
+    assert.ok(w.sent.at(-1).text.includes('every other device'));
+    assert.equal((await w.login('ana001', {}, 'Brand-new-1')).status, 200, 'the new password works');
+
+    // Someone else's token keeps nothing.
+    const notMine = await recover(ben.accessToken);
+    assert.equal(notMine.accessToken, undefined);
+    assert.equal((await w.get('/v1/security/status', kept.accessToken)).status, 401);
+    assert.equal((await w.get('/v1/security/status', ben.accessToken)).status, 200, 'and Ben is untouched');
+  } finally { w.close(); }
+});
+
 test('recovery: the owner cancels with "This was not me", and five wrong codes end the request', async () => {
   const w = await world();
   try {

@@ -800,6 +800,14 @@ export function mountSecurity(app, { store, auth, enabled, mailer = null, issue,
     res.json({ ok: true });
   });
 
+  /** The device asking, when it is signed in as [personId] (a token that `auth` accepts): its session id, else null. */
+  const callerSession = (req, personId) => new Promise((resolve) => {
+    if (!String(req.headers.authorization ?? '').startsWith('Bearer ')) return resolve(null);
+    const probe = Object.create(req);
+    const refused = { status: () => ({ json: () => resolve(null) }) };
+    Promise.resolve(auth(probe, refused, () => resolve(probe.personId === personId && probe.sessionId ? probe.sessionId : null))).catch(() => resolve(null));
+  });
+
   app.post('/v1/public/recovery/complete', enabled, recoveryTryLimit, async (req, res) => {
     const c = await recoveryOf(req, res);
     if (!c) return;
@@ -809,16 +817,19 @@ export function mountSecurity(app, { store, auth, enabled, mailer = null, issue,
     const newPassword = req.body?.newPassword;
     if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 200) return res.status(400).json({ error: 'weak-password' });
     const personId = c.personId;
+    // Done from a device signed in as this same person (Ministry Coordinates Tracker's Account Management): that device stays signed in, with fresh
+    // tokens, as a password change keeps the device it was made on. Every other session still ends.
+    const keep = await callerSession(req, personId);
     await store.setPassword(personId, await hashPassword(newPassword));
     await store.deleteRefreshTokens(personId);
-    const ended = await revokeMany(personId, { by: 'recovery', reason: 'account-recovery' });
+    const ended = await revokeMany(personId, { except: keep, by: 'recovery', reason: 'account-recovery' });
     await removeTrust(personId);
     const s = await a2fa(personId);
     await saveA2fa(personId, { enabled: false, recoveryEmail: s.recoveryEmail ?? null }); // two-factor and device approval start again from nothing
     await store.putChallenge(c.id, { ...c, data: { ...c.data, status: 'done' } });
     await event(personId, 'RECOVERY_COMPLETED', { notify: true, meta: { sessionsEnded: ended, ip: c.data.ip } });
-    if (mailer && c.data.email) mailer.send(c.data.email, 'GoPreach: your password was reset', 'The password of your GoPreach account was reset through account recovery, every device was signed out and two-factor sign-in was turned off. If this was not you, contact your Admin at once.').catch(() => {});
-    res.json({ ok: true });
+    if (mailer && c.data.email) mailer.send(c.data.email, 'GoPreach: your password was reset', `The password of your GoPreach account was reset through account recovery, ${keep ? 'every other device' : 'every device'} was signed out and two-factor sign-in was turned off. If this was not you, contact your Admin at once.`).catch(() => {});
+    res.json({ ok: true, ...(keep ? await issue(personId, Date.now(), keep) : {}) });
   });
 
   // the owner, signed in: is a recovery waiting, and "This was not me"

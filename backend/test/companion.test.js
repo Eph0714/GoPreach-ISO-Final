@@ -321,6 +321,14 @@ test('CORS: only the Ministry Coordinates Tracker web origin, only on the compan
   assert.equal((await pre('/v1/companion/pull', 'https://evil.example')).headers.get('access-control-allow-origin'), null);
   assert.equal((await pre('/v1/auth/login', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the password sign-in stays same-origin');
   assert.equal((await pre('/v1/sync/pull', 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, 'the congregation-wide pull is not offered');
+  for (const path of ['/v1/public/recovery/request', '/v1/public/recovery/verify', '/v1/public/recovery/status', '/v1/public/recovery/cancel', '/v1/public/recovery/complete',
+    '/v1/public/password-reset-request', '/v1/security/status', '/v1/security/recovery-email', '/v1/security/recovery-email/verify']) {
+    assert.equal((await pre(path, 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), 'https://eph0714.github.io', `Account Management: ${path}`);
+    assert.equal((await pre(path, 'https://evil.example')).headers.get('access-control-allow-origin'), null);
+  }
+  for (const path of ['/v1/security/2fa/disable', '/v1/security/device-approval', '/v1/public/recovery/requestx', '/v1/auth/password']) {
+    assert.equal((await pre(path, 'https://eph0714.github.io')).headers.get('access-control-allow-origin'), null, `not offered: ${path}`);
+  }
   const mct = 'https://eph0714.github.io';
   const allowed = async (q, origin = mct) => (await pre(`/v1/sync/pull?since=0&limit=500&collections=${q}`, origin)).headers.get('access-control-allow-origin');
   assert.equal(await allowed('monthlyReports,plannerDays,schedules,publisherCategoryHistory'), mct, 'My Planner and Field Service Report records are offered');
