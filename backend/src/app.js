@@ -35,7 +35,7 @@ const COMPANION_CORS_PATH = /^\/v1\/(companion\/|public\/companion\/|sync\/push$
 /** My Planner and Field Service Report collections the MCT web app may download with /v1/sync/pull (never householder records). */
 const COMPANION_PULL_COLLECTIONS = new Set([
   'monthlyReports', 'plannerDays', 'monthlyPlannerGoals', 'weeklyPlannerGoals', 'yearlyPlannerGoals', 'ministryTimerSessions', 'creditHourRecords',
-  'creditHourCategories', 'manualMinistryCounts', 'preachingTimeRecords', 'coFieldServiceMonthStatus', 'schedules', 'publisherCategoryHistory',
+  'creditHourCategories', 'manualMinistryCounts', 'preachingTimeRecords', 'coFieldServiceMonthStatus', 'schedules', 'publisherCategoryHistory', 'preachingActivities',
 ]);
 /** A /v1/sync/pull the web app may make: it names its collections, and every one is a ministry collection above. */
 const companionPull = (req) => {

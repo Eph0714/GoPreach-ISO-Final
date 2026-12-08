@@ -324,6 +324,7 @@ test('CORS: only the Ministry Coordinates Tracker web origin, only on the compan
   const mct = 'https://eph0714.github.io';
   const allowed = async (q, origin = mct) => (await pre(`/v1/sync/pull?since=0&limit=500&collections=${q}`, origin)).headers.get('access-control-allow-origin');
   assert.equal(await allowed('monthlyReports,plannerDays,schedules,publisherCategoryHistory'), mct, 'My Planner and Field Service Report records are offered');
+  assert.equal(await allowed('plannerDays,preachingActivities'), mct, 'and the preaching activities');
   assert.equal(await allowed('monthlyReports,interestedPeople'), null, 'householder records are not');
   assert.equal(await allowed('interestedPeople/abc/visits'), null);
   assert.equal(await allowed(''), null, 'a pull of everything is not');

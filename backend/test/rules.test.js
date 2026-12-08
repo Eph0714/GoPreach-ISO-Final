@@ -48,6 +48,7 @@ before(async () => {
   await put('mapPins', 'pin1', { congregationId: 'congA', createdByPersonId: 'pubA' });
   await put('territoryAssignments', 'ta1', { congregationId: 'congA' });
   await put('plannerDays', 'day1', { publisherPersonId: 'pubA' });
+  await put('preachingActivities', 'act1', { publisherPersonId: 'pubA', minutes: 90 });
   await put('creditHourCategories', 'cat1', { name: 'Other' });
   await put('preachingTimeRecords', 'pt1', { publisherPersonId: 'pubA' });
   await put('schedules', 's1', { x: 1 });
@@ -301,6 +302,14 @@ test('owner-only collections: create as yourself, touch only your own records, r
   assert.equal(await reads('pubA2', 'plannerDays', 'day1'), false);
   assert.equal(await reads('adminA', 'plannerDays', 'day1'), false, 'not even an admin');
   assert.equal(await reads('sa', 'plannerDays', 'day1'), true);
+
+  // Preaching activities recorded in Ministry Coordinates Tracker: the same owner-only rules.
+  assert.equal(await set('pubA', 'preachingActivities', 'act3', { publisherPersonId: 'pubA', dayStart: Date.UTC(2026, 11, 8), minutes: 90 }), true);
+  assert.equal(await set('pubA', 'preachingActivities', 'act2', { publisherPersonId: 'pubA2', dayStart: Date.UTC(2026, 11, 8) }), false, 'created for someone else');
+  assert.equal(await set('pubA2', 'preachingActivities', 'act1', { publisherPersonId: 'pubA2' }), false, 'taking over someone else\x27s activity');
+  assert.equal(await reads('pubA', 'preachingActivities', 'act1'), true);
+  assert.equal(await reads('pubA2', 'preachingActivities', 'act1'), false);
+  assert.equal(await reads('adminA', 'preachingActivities', 'act1'), false, 'private, even to an admin');
 });
 
 // ---- chat --------------------------------------------------------------------------------------------------------

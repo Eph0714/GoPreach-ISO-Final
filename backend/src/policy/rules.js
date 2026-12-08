@@ -199,6 +199,8 @@ const isPrivilegedRoleType = (roleType) => roleType === 'ADMIN:SUPER_ADMIN' || r
 const OWNER_ONLY = new Set([
   'bibleTextCategories', 'bibleTextRecords', 'plannerDays', 'monthlyPlannerGoals', 'weeklyPlannerGoals', 'yearlyPlannerGoals',
   'creditHourRecords', 'manualMinistryCounts', 'ministryTimerSessions', 'favorites',
+  // A day's preaching activities recorded in Ministry Coordinates Tracker (several per day); their time and credit hours are also in plannerDays / creditHourRecords.
+  'preachingActivities',
 ]);
 
 /** Collections docs/legacy-firebase/firestore.rules gives plain `allow read, write: if isSignedIn()` (explicitly or via the catch-all). */
@@ -603,7 +605,7 @@ export async function authorizeRulesWrite(actor, grant, op, collection, id, next
 
     default:
       if (OWNER_ONLY.has(collection)) {
-        if (collection === 'creditHourRecords' || collection === 'manualMinistryCounts' || collection === 'plannerDays') {
+        if (collection === 'creditHourRecords' || collection === 'manualMinistryCounts' || collection === 'plannerDays' || collection === 'preachingActivities') {
           for (const rec of [old, isDelete ? null : next]) {
             if (rec && (await fsDayLocked(get, actor.congregationId, rec.dayStart))) return deny(MONTH_LOCKED);
           }
