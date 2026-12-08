@@ -22,6 +22,7 @@ import { mountDuplicates } from './duplicates.js';
 import { mountMinistryHistory, recordMinistryEvents } from './ministryHistory.js';
 import { mountAppReleases } from './appReleases.js';
 import { mountAccounts } from './accounts.js';
+import { companionScope } from './companion.js';
 import { saveGroupTerritory, removeGroupTerritory, removeAssignment, validateSave } from './territory.js';
 
 const MAX_OPS = 200;
@@ -38,6 +39,10 @@ const COMPANION_PULL_COLLECTIONS = new Set([
   'monthlyReports', 'plannerDays', 'monthlyPlannerGoals', 'weeklyPlannerGoals', 'yearlyPlannerGoals', 'ministryTimerSessions', 'creditHourRecords',
   'creditHourCategories', 'manualMinistryCounts', 'preachingTimeRecords', 'coFieldServiceMonthStatus', 'schedules', 'publisherCategoryHistory', 'preachingActivities',
 ]);
+/** What /v1/companion/watch looks at: everything MCT downloads, plus people, FS Groups and role assignments (they can change whose records MCT may hold). */
+const COMPANION_WATCH_COLLECTIONS = ['interestedPeople', 'savedLocations', 'people', 'groups', 'roleAssignments', ...COMPANION_PULL_COLLECTIONS];
+const COMPANION_VISITS_RE = /^interestedPeople\/([^/]+)\/visits$/;
+const SCOPE_COLLECTIONS = new Set(['people', 'groups', 'roleAssignments']);
 /** A /v1/sync/pull the web app may make: it names its collections, and every one is a ministry collection above. */
 const companionPull = (req) => {
   if (req.path !== '/v1/sync/pull') return false;
@@ -62,6 +67,9 @@ const keepsCompanionFields = (collection) => collection === 'interestedPeople' |
  *   GET  /v1/sync/watch?since=<seq|head>&collections=a,b&timeout=<0..25 seconds>
  *        -> { changed: [{ collection, count, deletes, ids }], cursor }   the change feed: WHAT changed that the caller may read (never the contents),
  *        held open until something changes (long poll: works on plain HTTP hosting). Fetch the changed collections with /pull.
+ *   GET  /v1/companion/watch?since=<seq|head>&scope=<hash>&timeout=<0..25 seconds>
+ *        -> { changed, cursor, scope, scopeChanged? }   Ministry Coordinates Tracker's change feed: only what that app holds for the
+ *        person (their companion scope), never the contents; scopeChanged when their access changed (download again).
  *   POST /v1/public/lookup-username, /v1/public/password-reset-request   (no login, rate limited)
  *   POST /v1/territory/save | remove-group | remove                         (atomic barangay claims)
  *
@@ -340,6 +348,84 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
       }
     } catch (e) {
       console.error('watch failed', e);
+      if (!res.headersSent) res.status(500).json({ error: 'Server error' });
+    }
+  });
+
+  // Ministry Coordinates Tracker's change feed: the same long poll as /v1/sync/watch, but over exactly what MCT downloads - its Householder Records
+  // (the strict companion scope, as /v1/companion/pull), their visits, the person's saved locations, the My Planner / Field Service Report collections
+  // (authorized as /v1/sync/pull), and the person's own account record. It never sends contents. "scope" is the scope hash MCT last saw: when the
+  // person's scope changes (a group assignment, a privilege) the answer says so at once, so MCT re-checks what it may keep.
+  app.get('/v1/companion/watch', auth, async (req, res) => {
+    const seconds = Math.max(0, Math.min(Number.parseInt(String(req.query.timeout ?? '0'), 10) || 0, MAX_WATCH_SECONDS));
+    const knownScope = typeof req.query.scope === 'string' && req.query.scope ? req.query.scope : null;
+    try {
+      const cache = new Map();
+      const get = (c, i) => {
+        const key = c + '/' + i;
+        if (!cache.has(key)) cache.set(key, store.get(c, i));
+        return cache.get(key);
+      };
+      const load = async () => {
+        cache.clear();
+        const actor = await loadActor(req.personId, get, (c, cong) => store.list(c, cong));
+        const me = await get('people', req.personId);
+        const active = actor.known && me && !me.deleted && (me.data?.accountStatus ?? 'ACTIVE') === 'ACTIVE';
+        return active ? { actor, scope: await companionScope(store, get, actor), grant: await loadGrant(req.personId, get) } : null;
+      };
+      let who = await load();
+      if (!who) return res.status(403).json({ error: 'account-inactive' });
+      if (req.query.since === 'head') return res.json({ changed: [], cursor: await store.headSeq(), scope: who.scope.hash });
+      let since = Number.parseInt(String(req.query.since ?? '0'), 10);
+      if (!Number.isFinite(since) || since < 0) return res.status(400).json({ error: 'since must be >= 0 or "head"' });
+      if (knownScope && knownScope !== who.scope.hash) return res.json({ changed: [], cursor: since, scope: who.scope.hash, scopeChanged: true });
+      const deadline = Date.now() + seconds * 1000;
+      let closed = false;
+      req.on('close', () => { closed = true; });
+      for (;;) {
+        const rows = await store.changesSince(since, { collections: COMPANION_WATCH_COLLECTIONS, subcollections: ['interestedPeople/*/visits'], limit: 500 });
+        if (rows.length) {
+          // A change to a person or an FS Group can change whose records this person may hold: the scope is worked out again.
+          if (rows.some((r) => SCOPE_COLLECTIONS.has(r.collection))) {
+            who = await load();
+            if (!who) return res.status(403).json({ error: 'account-inactive' });
+            if (knownScope && knownScope !== who.scope.hash) return res.json({ changed: [], cursor: since, scope: who.scope.hash, scopeChanged: true });
+          }
+          const { actor, scope, grant } = who;
+          const readable = await Promise.all(rows.map(async (r) => {
+            if (r.collection === 'people') return r.id === req.personId;
+            if (r.collection === 'groups' || r.collection === 'roleAssignments') return false;
+            if (r.collection === 'savedLocations') return r.data?.publisherPersonId === req.personId;
+            if (r.collection === 'interestedPeople') return scope.visible(r.data);
+            const m = COMPANION_VISITS_RE.exec(r.collection);
+            if (m) { const parent = await get('interestedPeople', m[1]); return !!parent && scope.visible(parent.data); }
+            return canReadRow(actor, grant, r, get);
+          }));
+          const byCollection = new Map();
+          rows.forEach((r, i) => {
+            if (!readable[i]) return;
+            const name = COMPANION_VISITS_RE.test(r.collection) ? 'interestedPeople/*/visits' : r.collection;
+            const e = byCollection.get(name) ?? { collection: name, count: 0, deletes: 0, ids: [] };
+            e.count += 1;
+            if (r.deleted) e.deletes += 1;
+            if (e.ids.length < 50) e.ids.push(r.id);
+            byCollection.set(name, e);
+          });
+          const cursor = rows[rows.length - 1].seq;
+          if (byCollection.size) return res.json({ changed: [...byCollection.values()], cursor, scope: who.scope.hash });
+          since = cursor; // nothing here for this person: move past it and keep waiting
+          if (rows.length >= 500 && !closed && Date.now() < deadline) continue; // a full page: read the next one at once
+        }
+        if (closed || Date.now() >= deadline) return res.json({ changed: [], cursor: since, scope: who.scope.hash });
+        await new Promise((resolve) => {
+          const done = () => { clearTimeout(timer); commits.off('commit', done); resolve(); };
+          const timer = setTimeout(done, Math.min(3000, Math.max(0, deadline - Date.now())));
+          commits.once('commit', done);
+          req.once('close', done);
+        });
+      }
+    } catch (e) {
+      console.error('companion watch failed', e);
       if (!res.headersSent) res.status(500).json({ error: 'Server error' });
     }
   });
