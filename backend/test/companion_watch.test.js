@@ -80,6 +80,22 @@ test('ministry records (My Planner, Field Service Reports) are reported only to 
   assert.deepEqual(ids(r.body), { plannerDays: ['juan01_2026-12-08'] });
 });
 
+test('the Meeting and Cart Assignment of the person\'s own congregation is reported, deletions too; another congregation\'s is not', async () => {
+  const { cursor } = await head('juan01');
+  await put('cartAssignments', 'cart_a', { congregationId: 'congA', meetingModule: 'CONGREGATION', date: 1, location: 'Plaza', publishers: 'Ana' });
+  await put('midweekMeetingSchedules', 'mw_a', { congregationId: 'congA', weekStartDate: 1, treasuresItems: [] });
+  await put('meetingAssignmentSettings', 'congA', { congregationId: 'congA', sectionLanguage: 'TL' });
+  await put('cartAssignments', 'cart_b', { congregationId: 'congB', date: 1, location: 'Elsewhere', publishers: 'X' });
+  await put('publicTalkSchedules', 'pt_b', { congregationId: 'congB', date: 1, theme: 'Other' });
+  let r = await watch('juan01', `since=${cursor}`);
+  assert.deepEqual(ids(r.body), { cartAssignments: ['cart_a'], midweekMeetingSchedules: ['mw_a'], meetingAssignmentSettings: ['congA'] });
+  assert.ok(!JSON.stringify(r.body).includes('Plaza'), 'never the contents');
+  await remove('cartAssignments', 'cart_a');
+  await remove('cartAssignments', 'cart_b');
+  r = await watch('juan01', `since=${r.body.cursor}`);
+  assert.deepEqual(r.body.changed, [{ collection: 'cartAssignments', count: 1, deletes: 1, ids: ['cart_a'] }]);
+});
+
 test('a change to the person\'s own record is reported; other people, FS Groups and role assignments are not', async () => {
   const { cursor } = await head('juan01');
   await put('people', 'other1', person('Ana', { phone: '0999' }));

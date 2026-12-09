@@ -34,10 +34,13 @@ const ID_RE = /^[^/\\\s][^/\\]{0,189}$/;
 const OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 // Also MCT's Account Management: Forgot Password (GoPreach's e-mail recovery), the reset request to the Admin, the recovery e-mail.
 const COMPANION_CORS_PATH = /^\/v1\/(companion\/|public\/companion\/|sync\/push$|duplicates\/check$|security\/devices$|auth\/logout$|public\/recovery\/(request|verify|status|cancel|complete)$|public\/password-reset-request$|security\/status$|security\/recovery-email(\/verify)?$)/;
-/** My Planner and Field Service Report collections the MCT web app may download with /v1/sync/pull (never householder records). */
+/** The congregation's Meeting and Cart Assignment, which MCT shows read only. */
+const MEETING_COLLECTIONS = new Set(['midweekMeetingSchedules', 'publicTalkSchedules', 'cartAssignments', 'meetingAssignmentSettings']);
+/** My Planner, Field Service Report and Meeting and Cart Assignment collections the MCT web app may download with /v1/sync/pull (never householder records). */
 const COMPANION_PULL_COLLECTIONS = new Set([
   'monthlyReports', 'plannerDays', 'monthlyPlannerGoals', 'weeklyPlannerGoals', 'yearlyPlannerGoals', 'ministryTimerSessions', 'creditHourRecords',
   'creditHourCategories', 'manualMinistryCounts', 'preachingTimeRecords', 'coFieldServiceMonthStatus', 'schedules', 'publisherCategoryHistory', 'preachingActivities',
+  ...MEETING_COLLECTIONS,
 ]);
 /** What /v1/companion/watch looks at: everything MCT downloads, plus people, FS Groups and role assignments (they can change whose records MCT may hold). */
 const COMPANION_WATCH_COLLECTIONS = ['interestedPeople', 'savedLocations', 'people', 'groups', 'roleAssignments', ...COMPANION_PULL_COLLECTIONS];
@@ -396,6 +399,8 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
             if (r.collection === 'people') return r.id === req.personId;
             if (r.collection === 'groups' || r.collection === 'roleAssignments') return false;
             if (r.collection === 'savedLocations') return r.data?.publisherPersonId === req.personId;
+            // Every congregation's schedules are readable by any signed-in user: only the person's own congregation's wake MCT.
+            if (MEETING_COLLECTIONS.has(r.collection)) return !!actor.congregationId && r.data?.congregationId === actor.congregationId;
             if (r.collection === 'interestedPeople') return scope.visible(r.data);
             const m = COMPANION_VISITS_RE.exec(r.collection);
             if (m) { const parent = await get('interestedPeople', m[1]); return !!parent && scope.visible(parent.data); }
