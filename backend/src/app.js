@@ -41,9 +41,13 @@ const COMPANION_PULL_COLLECTIONS = new Set([
   'monthlyReports', 'plannerDays', 'monthlyPlannerGoals', 'weeklyPlannerGoals', 'yearlyPlannerGoals', 'ministryTimerSessions', 'creditHourRecords',
   'creditHourCategories', 'manualMinistryCounts', 'preachingTimeRecords', 'coFieldServiceMonthStatus', 'schedules', 'publisherCategoryHistory', 'preachingActivities',
   ...MEETING_COLLECTIONS,
+  // the territory drawings of the congregation (MCT keeps its own FS Group's, read only)
+  'territoryDrawings',
 ]);
 /** What /v1/companion/watch looks at: everything MCT downloads, plus people, FS Groups and role assignments (they can change whose records MCT may hold). */
-const COMPANION_WATCH_COLLECTIONS = ['interestedPeople', 'savedLocations', 'people', 'groups', 'roleAssignments', ...COMPANION_PULL_COLLECTIONS];
+/** The territory an FS Group holds: MCT reads it again (its place names come with /v1/companion/me) when the congregation's changes. */
+const TERRITORY_ASSIGNMENT_COLLECTIONS = new Set(['territoryAssignments', 'territoryAssignmentBarangays']);
+const COMPANION_WATCH_COLLECTIONS = ['interestedPeople', 'savedLocations', 'people', 'groups', 'roleAssignments', ...COMPANION_PULL_COLLECTIONS, ...TERRITORY_ASSIGNMENT_COLLECTIONS];
 const COMPANION_VISITS_RE = /^interestedPeople\/([^/]+)\/visits$/;
 const SCOPE_COLLECTIONS = new Set(['people', 'groups', 'roleAssignments']);
 /** A /v1/sync/pull the web app may make: it names its collections, and every one is a ministry collection above. */
@@ -400,7 +404,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
             if (r.collection === 'groups' || r.collection === 'roleAssignments') return false;
             if (r.collection === 'savedLocations') return r.data?.publisherPersonId === req.personId;
             // Every congregation's schedules are readable by any signed-in user: only the person's own congregation's wake MCT.
-            if (MEETING_COLLECTIONS.has(r.collection)) return !!actor.congregationId && r.data?.congregationId === actor.congregationId;
+            if (MEETING_COLLECTIONS.has(r.collection) || TERRITORY_ASSIGNMENT_COLLECTIONS.has(r.collection)) return !!actor.congregationId && r.data?.congregationId === actor.congregationId;
             if (r.collection === 'interestedPeople') return scope.visible(r.data);
             const m = COMPANION_VISITS_RE.exec(r.collection);
             if (m) { const parent = await get('interestedPeople', m[1]); return !!parent && scope.visible(parent.data); }

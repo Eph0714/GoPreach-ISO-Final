@@ -96,6 +96,16 @@ test('the Meeting and Cart Assignment of the person\'s own congregation is repor
   assert.deepEqual(r.body.changed, [{ collection: 'cartAssignments', count: 1, deletes: 1, ids: ['cart_a'] }]);
 });
 
+test('the congregation\'s territory (assignments, drawings) is reported, so MCT reads it again; another congregation\'s is not', async () => {
+  const { cursor } = await head('juan01');
+  await put('territoryAssignmentBarangays', 'congA_501201', { congregationId: 'congA', groupId: 'g1', muncityName: 'Solano', barangayName: 'Roxas' });
+  await put('territoryDrawings', 'dr_a', { congregationId: 'congA', groupId: 'g1', geometryJson: '{}', status: 'TO_DO' });
+  await put('territoryAssignmentBarangays', 'congB_1', { congregationId: 'congB', groupId: 'gx', muncityName: 'Elsewhere', barangayName: 'X' });
+  await put('territoryDrawings', 'dr_b', { congregationId: 'congB', groupId: 'gx', geometryJson: '{}', status: 'TO_DO' });
+  const r = await watch('juan01', `since=${cursor}`);
+  assert.deepEqual(ids(r.body), { territoryAssignmentBarangays: ['congA_501201'], territoryDrawings: ['dr_a'] });
+});
+
 test('a change to the person\'s own record is reported; other people, FS Groups and role assignments are not', async () => {
   const { cursor } = await head('juan01');
   await put('people', 'other1', person('Ana', { phone: '0999' }));

@@ -375,6 +375,8 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
         name: displayName(p), firstName: p.firstName ?? '', middleInitial: p.middleInitial ?? null, lastName: p.lastName ?? '', extensionName: p.extensionName ?? null,
         congregationId: actor.congregationId, congregation: await congregationName(actor.congregationId),
         groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null, groupRole, groupMembers,
+        // The FS Group's own colour (its territory on the Territory Map), as GoPreach draws it.
+        groupColor: group && !group.deleted && /^#[0-9A-Fa-f]{6}$/.test(String(group.data.color ?? '')) ? String(group.data.color).toUpperCase() : null,
         activeRole: actor.adminRole, roles, wideRoles: actor.assignedWideRoles.filter((r) => CONGREGATION_WIDE_ROLES.includes(r)), circuitOverseer: grant.has,
         scope: { kind: scope.kind, hash: scope.hash },
         hasCredentials: !!(await store.getAccount(req.personId)), username: p.username || null,

@@ -211,6 +211,9 @@ test('me: the person\'s own FS Group territory (place names only), never another
   const sec = await login('sec001', 'Secretary1');
   const wide = (await getJ('/v1/companion/me', sec.accessToken)).body;
   assert.ok(!wide.territories.some((t) => t.municipality === 'Solano'), 'not a member of g1: no g1 territory');
+  assert.equal(me.groupColor, null, 'a group with no colour set');
+  await put('groups', 'g1', { name: 'Group 1', congregationId: 'congA', overseerPersonId: 'go0001', color: '#1e88e5' });
+  assert.equal((await getJ('/v1/companion/me', go.accessToken)).body.groupColor, '#1E88E5', 'the FS Group\'s own colour');
 });
 
 test('report-log: a group officer\'s consolidated report is audited (counts only); nobody else may write one', async () => {
@@ -334,6 +337,8 @@ test('CORS: only the Ministry Coordinates Tracker web origin, only on the compan
   assert.equal(await allowed('monthlyReports,plannerDays,schedules,publisherCategoryHistory'), mct, 'My Planner and Field Service Report records are offered');
   assert.equal(await allowed('plannerDays,preachingActivities'), mct, 'and the preaching activities');
   assert.equal(await allowed('midweekMeetingSchedules,publicTalkSchedules,cartAssignments,meetingAssignmentSettings'), mct, 'and the Meeting and Cart Assignment');
+  assert.equal(await allowed('territoryDrawings'), mct, 'and the territory drawings');
+  assert.equal(await allowed('territoryDrawingAudits'), null, 'never their audit trail');
   assert.equal(await allowed('monthlyReports,interestedPeople'), null, 'householder records are not');
   assert.equal(await allowed('interestedPeople/abc/visits'), null);
   assert.equal(await allowed(''), null, 'a pull of everything is not');
