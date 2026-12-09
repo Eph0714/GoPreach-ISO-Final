@@ -338,6 +338,9 @@ test('CORS: only the Ministry Coordinates Tracker web origin, only on the compan
   assert.equal(await allowed('plannerDays,preachingActivities'), mct, 'and the preaching activities');
   assert.equal(await allowed('midweekMeetingSchedules,publicTalkSchedules,cartAssignments,meetingAssignmentSettings'), mct, 'and the Meeting and Cart Assignment');
   assert.equal(await allowed('territoryDrawings'), mct, 'and the territory drawings');
+  assert.equal((await pre('/v1/map/landmarks', mct)).headers.get('access-control-allow-origin'), mct, 'and the map landmarks, as GoPreach shows them');
+  assert.equal((await pre('/v1/map/landmarks', 'https://evil.example')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await pre('/v1/map/search', mct)).headers.get('access-control-allow-origin'), null, 'not the place search');
   assert.equal(await allowed('territoryDrawingAudits'), null, 'never their audit trail');
   assert.equal(await allowed('monthlyReports,interestedPeople'), null, 'householder records are not');
   assert.equal(await allowed('interestedPeople/abc/visits'), null);

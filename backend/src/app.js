@@ -33,7 +33,7 @@ const COLLECTION_RE = new RegExp("^[A-Za-z][A-Za-z0-9_]{0,63}(/[A-Za-z0-9_-]{1,1
 const ID_RE = /^[^/\\\s][^/\\]{0,189}$/;
 const OP_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 // Also MCT's Account Management: Forgot Password (GoPreach's e-mail recovery), the reset request to the Admin, the recovery e-mail.
-const COMPANION_CORS_PATH = /^\/v1\/(companion\/|public\/companion\/|sync\/push$|duplicates\/check$|security\/devices$|auth\/logout$|public\/recovery\/(request|verify|status|cancel|complete)$|public\/password-reset-request$|security\/status$|security\/recovery-email(\/verify)?$)/;
+const COMPANION_CORS_PATH = /^\/v1\/(companion\/|public\/companion\/|sync\/push$|duplicates\/check$|security\/devices$|auth\/logout$|public\/recovery\/(request|verify|status|cancel|complete)$|public\/password-reset-request$|security\/status$|security\/recovery-email(\/verify)?$|map\/landmarks$)/;
 /** The congregation's Meeting and Cart Assignment, which MCT shows read only. */
 const MEETING_COLLECTIONS = new Set(['midweekMeetingSchedules', 'publicTalkSchedules', 'cartAssignments', 'meetingAssignmentSettings']);
 /** My Planner, Field Service Report and Meeting and Cart Assignment collections the MCT web app may download with /v1/sync/pull (never householder records). */
