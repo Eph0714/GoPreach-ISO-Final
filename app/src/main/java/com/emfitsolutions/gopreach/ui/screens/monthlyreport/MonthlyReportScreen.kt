@@ -100,6 +100,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import org.koin.compose.viewmodel.koinViewModel
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.emfitsolutions.gopreach.data.model.ReportStatus
 import androidx.compose.ui.window.DialogProperties
@@ -139,9 +140,19 @@ fun MonthlyReportScreen(
      * (null for the separate Elder-editing-someone-else's-report route,
      * where a report-history shortcut doesn't make sense). */
     onBack: () -> Unit,
+    /** The publisher's own Send Report: Preaching History of the month below the report, and Record Preaching
+     * Activity (a month, and an activity to edit or null for a new one). Null for an Elder correcting a report. */
+    onRecordActivity: ((periodMonth: Long, activityId: String?) -> Unit)? = null,
     viewModel: MonthlyReportViewModel = koinViewModel(),
+    activityViewModel: com.emfitsolutions.gopreach.ui.screens.preachingactivity.PreachingActivityViewModel = koinViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val showHistory = onRecordActivity != null && !allowEditWhenLocked
+    LaunchedEffect(publisherPersonId, showHistory) { if (showHistory) activityViewModel.start(publisherPersonId, uiState.selectedPeriodMonth) }
+    LaunchedEffect(uiState.selectedPeriodMonth, showHistory) { if (showHistory) activityViewModel.showMonth(uiState.selectedPeriodMonth) }
+    val activityState by activityViewModel.state.collectAsStateWithLifecycle()
+    val historySnackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    val historyScope = androidx.compose.runtime.rememberCoroutineScope()
 
     LaunchedEffect(publisherPersonId, allowEditWhenLocked) { viewModel.load(publisherPersonId, useStoredValues = allowEditWhenLocked) }
     // Applied once, right after load() establishes [viewModel.availableMonths]
@@ -189,6 +200,7 @@ fun MonthlyReportScreen(
                 },
             )
         },
+        snackbarHost = { androidx.compose.material3.SnackbarHost(historySnackbar) },
     ) { padding ->
         // "Use subtle Motion animations for... Preview transition, Edit →
         // Preview, Preview → Edit" — a quick horizontal slide+fade between
@@ -225,6 +237,17 @@ fun MonthlyReportScreen(
                     selectedMonthLabel = selectedMonthLabel,
                     allowEditWhenLocked = allowEditWhenLocked,
                     publisherPersonId = publisherPersonId,
+                    history = {
+                        if (showHistory && onRecordActivity != null) {
+                            com.emfitsolutions.gopreach.ui.screens.preachingactivity.PreachingHistorySection(
+                                state = activityState,
+                                onEdit = { a -> onRecordActivity(uiState.selectedPeriodMonth, a.id) },
+                                onDeleted = { msg -> historyScope.launch { historySnackbar.showSnackbar(msg) } },
+                                viewModel = activityViewModel,
+                                onAdd = { onRecordActivity(uiState.selectedPeriodMonth, null) },
+                            )
+                        }
+                    },
                 )
             }
         }
@@ -310,6 +333,7 @@ private fun MonthlyReportForm(
     submitBlockedByWindow: Boolean,
     selectedMonthLabel: String,
     allowEditWhenLocked: Boolean,
+    history: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -437,6 +461,8 @@ private fun MonthlyReportForm(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (report.isPioneer) {
                         Text("Hours:${PublisherReportCalculator.formatHours(report.hours ?: 0.0)}", style = MaterialTheme.typography.bodyLarge)
+                        // The exact time recorded; the hours above are what is sent (the half-hour rule).
+                        Text("Recorded time: ${com.emfitsolutions.gopreach.domain.formatDuration(uiState.totalMinutes)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         Text("Attended in Preaching: ${if (report.attendedInPreaching == true) "YES" else "NO"}", style = MaterialTheme.typography.bodyLarge)
                     }
@@ -544,6 +570,7 @@ private fun MonthlyReportForm(
         ) {
             Text(if (alreadySubmitted) "This Record is Already Submitted" else stringResource(Res.string.monthly_report_review_button))
         }
+        history()
     }
 }
 

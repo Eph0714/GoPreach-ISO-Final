@@ -235,6 +235,11 @@ object Destinations {
     // read-only history, separate from MONTHLY_REPORT's current/previous-
     // month editing form.
     const val MY_SUBMITTED_REPORTS = "my_submitted_reports"
+    // Record Preaching Activity (form, month summary and Preaching History), opened from Send Report; [activityId]
+    // opens one activity of the history in the form.
+    const val RECORD_PREACHING_ACTIVITY = "record_preaching_activity?periodMonth={periodMonth}&activityId={activityId}"
+    fun recordPreachingActivity(periodMonth: Long, activityId: String? = null) =
+        "record_preaching_activity?periodMonth=$periodMonth" + (activityId?.let { "&activityId=$it" } ?: "")
 
     // "Redesign the Publisher Dashboard" — Searching → Return Visit → Bible
     // Study pipeline (see PipelineStage). Replaces the old separate

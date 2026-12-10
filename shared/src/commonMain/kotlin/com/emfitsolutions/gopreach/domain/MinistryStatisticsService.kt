@@ -57,18 +57,28 @@ object MinistryStatisticsService {
         visits: List<Visit>,
         stage: PipelineStage,
         bounds: TimeBounds,
-    ): Int {
-        val qualifyingPersonIds = people
+    ): Int = visitedPersonIds(publisherPersonId, people, visits, stage, bounds).size
+
+    /** The ids behind [uniqueVisitedPersons]. A visit counts under the stage it was made in ([Visit.stageAtVisit], kept
+     * by the server from the moment the visit is saved), so a Bible Study visited in November stays counted in November
+     * after the householder becomes a Return Visit; an older visit without one counts under the householder's current
+     * stage, as before. Ministry Coordinates Tracker's `uniqueVisited` follows the same rule. */
+    fun visitedPersonIds(
+        publisherPersonId: String,
+        people: List<InterestedPerson>,
+        visits: List<Visit>,
+        stage: PipelineStage,
+        bounds: TimeBounds,
+    ): Set<String> {
+        val current = people
             .asSequence()
-            .filter { it.publisherPersonId == publisherPersonId && it.pipelineStage == stage && it.status == RecordStatus.ACTIVE }
-            .map { it.id }
-            .toSet()
+            .filter { it.publisherPersonId == publisherPersonId && it.status == RecordStatus.ACTIVE }
+            .associate { it.id to it.pipelineStage }
         return visits
             .asSequence()
-            .filter { it.interestedPersonId in qualifyingPersonIds && bounds.contains(it.visitDate) }
+            .filter { v -> v.interestedPersonId in current && bounds.contains(v.visitDate) && (v.stageAtVisit ?: current[v.interestedPersonId]) == stage }
             .map { it.interestedPersonId }
             .toSet()
-            .size
     }
 
     fun getDailyUniqueReturnVisits(publisherPersonId: String, people: List<InterestedPerson>, visits: List<Visit>, date: Long): Int =
@@ -124,15 +134,14 @@ object MinistryStatisticsService {
         stage: PipelineStage,
         bounds: TimeBounds,
     ): List<PersonActivitySummary> {
-        val qualifying = people.filter {
-            it.publisherPersonId == publisherPersonId && it.pipelineStage == stage && it.status == RecordStatus.ACTIVE
-        }
+        // The same people [uniqueVisitedPersons] counts: a visit in [bounds] made while the householder was a [stage].
+        val counted = visitedPersonIds(publisherPersonId, people, visits, stage, bounds)
         val visitsByPerson = visits.groupBy { it.interestedPersonId }
-        return qualifying
-            .filter { person -> visitsByPerson[person.id].orEmpty().any { bounds.contains(it.visitDate) } }
+        return people
+            .filter { it.id in counted }
             .map { person ->
                 val personVisits = visitsByPerson[person.id].orEmpty()
-                val inPeriod = personVisits.filter { bounds.contains(it.visitDate) }
+                val inPeriod = personVisits.filter { bounds.contains(it.visitDate) && (it.stageAtVisit ?: person.pipelineStage) == stage }
                 PersonActivitySummary(
                     interestedPersonId = person.id,
                     name = person.name,

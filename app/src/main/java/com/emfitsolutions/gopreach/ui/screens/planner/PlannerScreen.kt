@@ -924,7 +924,7 @@ private fun MonthCalendarGrid(
                                 Text(
                                     // Spec §20.C — a dash for a day with nothing
                                     // recorded, never a blank cell.
-                                    if (minutes > 0) formatHoursMinutes(minutes) else "—",
+                                    if (minutes > 0) formatHoursMinutesCompact(minutes) else "—",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (minutes > 0) FontWeight.Bold else FontWeight.Normal,
                                     color = if (minutes > 0) onCellColor else MaterialTheme.colorScheme.outline,

@@ -40,6 +40,9 @@ data class PublisherReportSource(
     /** Pioneer only: the Preaching Time Record total in minutes, for the differs-from-system check. */
     val systemMinutes: Int?,
     val defaultRemarks: String,
+    /** A recorded preaching activity of the month says the publisher took part ("Participated: Yes" of a
+     * non-Pioneer, or any preaching time): participation is Yes even when no time was logged. */
+    val activityParticipation: Boolean = false,
 ) {
     /** The finished report (Pioneer: converted hours; others: attended Yes/No). */
     fun toReport(remarks: String = defaultRemarks): PublisherReport = PublisherReportCalculator.build(
@@ -50,6 +53,7 @@ data class PublisherReportSource(
         totalMinutes = totalMinutes,
         bibleStudies = bibleStudies,
         remarks = remarks,
+        participated = activityParticipation,
     )
 }
 
@@ -70,6 +74,7 @@ class PublisherReportService(
     private val creditHourRecordRepository: CreditHourRecordRepository,
     private val creditHourCategoryRepository: CreditHourCategoryRepository,
     private val manualCountRepository: com.emfitsolutions.gopreach.data.repository.ManualMinistryCountRepository,
+    private val preachingActivityRepository: com.emfitsolutions.gopreach.data.repository.PreachingActivityRepository,
 ) {
     /**
      * [useStoredValues] keeps the report's saved figures instead of recalculating — for
@@ -80,6 +85,8 @@ class PublisherReportService(
         publisherPersonId: String,
         periodMonth: Flow<Long>,
         useStoredValues: Boolean = false,
+        /** Recalculates even an Open (draft) report: for keeping a draft equal to the recorded activities. */
+        fresh: Boolean = false,
     ): Flow<PublisherReportSource> = combine(
         personRepository.observeAll(),
         roleAssignmentRepository.observeForPerson(publisherPersonId),
@@ -92,6 +99,7 @@ class PublisherReportService(
         creditHourCategoryRepository.observeAll(),
         periodMonth,
         manualCountRepository.observeForPublisher(publisherPersonId),
+        preachingActivityRepository.observeForPublisher(publisherPersonId),
     ) { flows ->
         @Suppress("UNCHECKED_CAST") val people = flows[0] as List<Person>
         @Suppress("UNCHECKED_CAST") val assignments = flows[1] as List<RoleAssignment>
@@ -104,6 +112,7 @@ class PublisherReportService(
         @Suppress("UNCHECKED_CAST") val creditCategories = flows[8] as List<CreditHourCategory>
         val month = flows[9] as Long
         @Suppress("UNCHECKED_CAST") val manualCounts = flows[10] as List<com.emfitsolutions.gopreach.data.model.ManualMinistryCount>
+        @Suppress("UNCHECKED_CAST") val activities = flows[11] as List<com.emfitsolutions.gopreach.data.model.PreachingActivity>
 
         val publisherAssignment = assignments.firstOrNull { it.resolvedRoleTypeOrNull() is RoleType.Publisher }
         val category = (publisherAssignment?.resolvedRoleTypeOrNull() as? RoleType.Publisher)?.category
@@ -141,7 +150,7 @@ class PublisherReportService(
         val freshMinutes = (if (preachingMinutes > 0) preachingMinutes else plannerMinutes) + creditMinutes
         val systemMinutes = if (isPioneer) freshMinutes else null
 
-        val keepStored = existing != null && (useStoredValues || existing.status == ReportStatus.POSTED || existing.status == ReportStatus.DRAFT)
+        val keepStored = existing != null && (useStoredValues || existing.status == ReportStatus.POSTED || (existing.status == ReportStatus.DRAFT && !fresh))
         val totalMinutes = if (keepStored) (((existing!!.hoursRendered ?: 0.0) * 60)).roundToLong().toInt() else freshMinutes
 
         // The Credit Hour names go into the Remarks.
@@ -162,6 +171,7 @@ class PublisherReportService(
             returnVisits = if (keepStored) existing!!.returnVisitsCount else calc.returnVisitsConducted + manualReturnVisits,
             systemMinutes = systemMinutes,
             defaultRemarks = defaultRemarks,
+            activityParticipation = activities.any { !it.isDeleted && bounds.contains(it.dayStart) && (it.participated || it.minutes > 0) },
         )
     }
 }

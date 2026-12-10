@@ -238,6 +238,11 @@ data class Visit(
      * show the visitor of [publisherPersonId] instead, and nothing is filled in for them. The Ministry Coordinates
      * Tracker reads and writes the same field. */
     val visitedByNames: String? = null,
+    /** The householder's stage when this visit was made, kept by the server from the moment the visit is first saved
+     * (it never changes afterwards, whatever an app sends), so a month's Bible Study count stays as it was when the
+     * householder's status changes later. Null on visits saved before it existed: they count under the current stage.
+     * Ministry Coordinates Tracker reads and writes the same field. */
+    val stageAtVisit: PipelineStage? = null,
 ) {
     val hasVisitLocation: Boolean get() = visitLat != null && visitLng != null
 }

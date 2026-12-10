@@ -109,6 +109,9 @@ data class MonthlyReportUiState(
 
     /** The congregation submitted the selected month to the Circuit Overseer (Submitted or Received): its records are locked for everyone. */
     val monthApproved: Boolean = false,
+
+    /** A recorded preaching activity of the month says the publisher took part (see [com.emfitsolutions.gopreach.domain.PublisherReportSource.activityParticipation]). */
+    val activityParticipation: Boolean = false,
 ) {
     /** "Allow the publisher to edit the record until the service overseer
      * will mark it as 'Posted'" — the Publisher may keep editing their own
@@ -157,7 +160,7 @@ data class MonthlyReportUiState(
 
     /** The finished report — the Preview text and Send as Text come from this alone. */
     val report: PublisherReport
-        get() = PublisherReportCalculator.build(firstName, lastName, category, selectedPeriodMonth, totalMinutes, bibleStudiesRendered.toIntOrNull() ?: 0, remarks)
+        get() = PublisherReportCalculator.build(firstName, lastName, category, selectedPeriodMonth, totalMinutes, bibleStudiesRendered.toIntOrNull() ?: 0, remarks, activityParticipation)
 
     /** Spec §10/§19 — a Pioneer's manual hours differing from the system
      * total is what actually *requires* [MonthlyReport.hoursConfirmed] +
@@ -268,7 +271,8 @@ class MonthlyReportViewModel(
                     returnVisitsRendered = source.returnVisits.toString(),
                     calculationFailed = false,
                     isCalculating = false,
-                    participatedInPreaching = source.totalMinutes > 0,
+                    participatedInPreaching = source.totalMinutes > 0 || source.activityParticipation,
+                    activityParticipation = source.activityParticipation,
                     systemCalculatedHours = source.systemMinutes?.let { PublisherReportCalculator.convertToHours(it) },
                     hoursText = (source.totalMinutes / 60).toString(),
                     minutesText = (source.totalMinutes % 60).toString(),
@@ -438,7 +442,7 @@ class MonthlyReportViewModel(
                     null
                 },
                 // Attended in Preaching follows from the month's hours, never a manual answer.
-                participatedInPreaching = if (state.isPioneer) null else state.totalMinutes > 0,
+                participatedInPreaching = if (state.isPioneer) null else state.totalMinutes > 0 || state.activityParticipation,
                 // My Planner / Reporting upgrade spec §35 — a report the
                 // Publisher is resubmitting after it was RETURNED becomes
                 // CORRECTED instead of a plain SUBMITTED, so the report's own

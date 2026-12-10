@@ -490,7 +490,17 @@ class PipelineViewModel(
             } else {
                 visit
             }
-            visitRepository.save(toSave)
+            // FSR unification spec §5 — a visit remembers the stage its
+            // householder had when it happened, so a later move (RV → BS or
+            // back) never rewrites an earlier month's Bible Study count. Only
+            // a brand-new visit is stamped; an edit keeps whatever it had (the
+            // server also keeps the first value it saw).
+            val stamped = if (existingVisit == null && toSave.stageAtVisit == null) {
+                toSave.copy(stageAtVisit = stage)
+            } else {
+                toSave.copy(stageAtVisit = toSave.stageAtVisit ?: existingVisit?.stageAtVisit)
+            }
+            visitRepository.save(stamped)
         }
     }
 

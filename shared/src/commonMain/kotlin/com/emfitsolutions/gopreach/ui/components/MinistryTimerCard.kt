@@ -47,11 +47,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
-private fun formatHoursMinutes(totalMinutes: Int): String {
-    val h = totalMinutes / 60
-    val m = totalMinutes % 60
-    return if (h == 0) "${m}m" else if (m == 0) "${h}h" else "${h}h ${m}m"
-}
+private fun formatHoursMinutes(totalMinutes: Int): String = com.emfitsolutions.gopreach.domain.formatDuration(totalMinutes)
 
 /**
  * Ministry Timer (spec §20, extended with real Play/Pause/Stop) — a circular

@@ -158,10 +158,8 @@ private fun ComparativeTable(rows: List<ComparativeMonthRow>, monthFormat: Simpl
             TableRow(listOf("Month", "Hours", "Return Visits", "Bible Studies"), emphasize = true, borderColor = borderColor)
             HorizontalDivider(color = borderColor)
             rows.forEach { row ->
-                val hours = row.totalMinutes / 60
-                val minutes = row.totalMinutes % 60
                 TableRow(
-                    listOf(monthFormat.format(Date(row.monthStart)), "${hours}h ${minutes}m", row.returnVisitCount.toString(), row.bibleStudyCount.toString()),
+                    listOf(monthFormat.format(Date(row.monthStart)), com.emfitsolutions.gopreach.domain.formatDuration(row.totalMinutes), row.returnVisitCount.toString(), row.bibleStudyCount.toString()),
                     emphasize = false,
                     borderColor = borderColor,
                 )

@@ -35,6 +35,8 @@ import com.emfitsolutions.gopreach.data.repository.CredentialStore
 import com.emfitsolutions.gopreach.data.repository.CreditHourCategoryRepository
 import com.emfitsolutions.gopreach.data.repository.CreditHourRecordRepository
 import com.emfitsolutions.gopreach.data.repository.ManualMinistryCountRepository
+import com.emfitsolutions.gopreach.data.repository.PreachingActivityRepository
+import com.emfitsolutions.gopreach.ui.screens.preachingactivity.PreachingActivityViewModel
 import com.emfitsolutions.gopreach.data.repository.DashboardModuleLayoutRepository
 import com.emfitsolutions.gopreach.data.repository.DrawingPermissionService
 import com.emfitsolutions.gopreach.data.repository.ElderTitleRepository
@@ -352,6 +354,7 @@ val appModule = module {
     singleOf(::CreditHourCategoryRepository)
     singleOf(::CreditHourRecordRepository)
     singleOf(::ManualMinistryCountRepository)
+    singleOf(::PreachingActivityRepository)
     singleOf(::DashboardModuleLayoutRepository)
     singleOf(::DrawingPermissionService)
     singleOf(::ElderTitleRepository)
@@ -472,6 +475,7 @@ val appModule = module {
 
     // ViewModels
     viewModelOf(::AccountSetupViewModel)
+    viewModelOf(::PreachingActivityViewModel)
     viewModelOf(::LogoViewModel)
     viewModelOf(::ManualSyncViewModel)
     viewModelOf(::MinistryTimerViewModel)

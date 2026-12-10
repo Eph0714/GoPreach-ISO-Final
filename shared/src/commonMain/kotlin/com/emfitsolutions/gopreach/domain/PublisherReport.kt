@@ -74,6 +74,8 @@ object PublisherReportCalculator {
         totalMinutes: Int,
         bibleStudies: Int,
         remarks: String = "",
+        /** A recorded preaching activity says the publisher took part, even with no time logged. */
+        participated: Boolean = false,
     ): PublisherReport {
         val isPioneer = MonthlyReportCalculator.isPioneerCategory(category)
         return PublisherReport(
@@ -84,7 +86,7 @@ object PublisherReportCalculator {
             hours = if (isPioneer) convertToHours(totalMinutes) else null,
             bibleStudies = bibleStudies,
             // A non-Pioneer attended when their Monthly Report has any hours at all.
-            attendedInPreaching = if (isPioneer) null else totalMinutes > 0,
+            attendedInPreaching = if (isPioneer) null else totalMinutes > 0 || participated,
             remarks = remarks,
         )
     }

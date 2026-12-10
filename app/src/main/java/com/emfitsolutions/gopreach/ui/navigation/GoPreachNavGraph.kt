@@ -1040,6 +1040,21 @@ fun GoPreachNavGraph(
                 publisherPersonId = currentPersonId,
                 initialPeriodMonth = backStackEntry.arguments?.getString("periodMonth")?.toLongOrNull(),
                 onBack = { navController.popBackStack() },
+                onRecordActivity = { month, activityId -> navController.navigate(Destinations.recordPreachingActivity(month, activityId)) },
+            )
+        }
+        composable(
+            route = Destinations.RECORD_PREACHING_ACTIVITY,
+            arguments = listOf(
+                navArgument("periodMonth") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("activityId") { type = NavType.StringType; nullable = true; defaultValue = null },
+            ),
+        ) { backStackEntry ->
+            com.emfitsolutions.gopreach.ui.screens.preachingactivity.RecordPreachingActivityScreen(
+                publisherPersonId = currentPersonId,
+                initialMonth = backStackEntry.arguments?.getString("periodMonth")?.toLongOrNull(),
+                editActivityId = backStackEntry.arguments?.getString("activityId"),
+                onBack = { navController.popBackStack() },
             )
         }
         composable(Destinations.SHARE_LOCATION) {

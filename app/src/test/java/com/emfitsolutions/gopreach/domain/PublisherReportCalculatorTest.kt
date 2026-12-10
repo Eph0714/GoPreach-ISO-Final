@@ -35,4 +35,11 @@ class PublisherReportCalculatorTest {
         assertEquals("Name: JUAN DELA CRUZ (Unbaptized Publisher)\nMonth: September 2026\nAttended in Preaching: NO\nBible Study: 0", no)
         assertFalse(no.contains("Hours"))
     }
+
+    @Test
+    fun aRecordedYesCountsWithoutTime() {
+        // Record Preaching Activity: a non-Pioneer who answered Yes took part, even with no time logged.
+        val yes = PublisherReportCalculator.build("Juan", "Dela Cruz", PublisherCategory.REGULAR_PUBLISHER, sept2026, 0, 0, participated = true).toText()
+        assertEquals("Name: JUAN DELA CRUZ (Publisher)\nMonth: September 2026\nAttended in Preaching: YES\nBible Study: 0", yes)
+    }
 }

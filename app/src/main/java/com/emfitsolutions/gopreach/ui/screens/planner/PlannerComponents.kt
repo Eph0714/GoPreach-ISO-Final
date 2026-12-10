@@ -99,7 +99,11 @@ import java.util.Calendar
  * these same compact headers, sections, record rows and dialogs so the four
  * views look and behave identically. */
 
-internal fun formatHoursMinutes(totalMinutes: Int): String {
+/** Time as every Field Service Report page shows it, exactly as recorded: "3h", "2h 30 min", "30 min", "0h". */
+internal fun formatHoursMinutes(totalMinutes: Int): String = com.emfitsolutions.gopreach.domain.formatDuration(totalMinutes)
+
+/** The same time for a day of the month calendar, whose cell has room for "2h 30m" only. */
+internal fun formatHoursMinutesCompact(totalMinutes: Int): String {
     val h = totalMinutes / 60
     val m = totalMinutes % 60
     return if (m == 0) "${h}h" else "${h}h ${m}m"
