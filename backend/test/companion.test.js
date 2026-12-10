@@ -562,3 +562,33 @@ test('a server error on one change is answered "retry" (kept queued by the apps)
   assert.equal(third.results[0].replayed, true);
   assert.equal((await store.get(op.collection, op.id)).version, v, 'never applied twice');
 });
+
+test('a visit keeps the householder\'s stage of that moment (stageAtVisit): stamped once, never changed by later saves', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  await put('interestedPeople', 'hh_stage', { name: 'LIZA CRUZ', publisherPersonId: 'juan01', createdByPersonId: 'juan01', congregationId: 'congA', pipelineStage: 'BIBLE_STUDY' });
+  const col = 'interestedPeople/hh_stage/visits';
+  const visit = { interestedPersonId: 'hh_stage', visitDate: Date.UTC(2026, 10, 4), outcome: 'CALL_AGAIN', createdByPersonId: 'juan01', publisherPersonId: 'juan01' };
+  const push = async (id, data) => (await (await post('/v1/sync/push', { ops: [{ collection: col, id, op: 'set', data }] }, linked.accessToken)).json()).results[0].status;
+  // A new visit without the field: the householder's current stage.
+  assert.equal(await push('vs1', visit), 'ok');
+  assert.equal((await store.get(col, 'vs1')).data.stageAtVisit, 'BIBLE_STUDY');
+  // A new visit made offline carries the stage of that moment: kept as sent.
+  assert.equal(await push('vs2', { ...visit, stageAtVisit: 'RETURN_VISIT' }), 'ok');
+  assert.equal((await store.get(col, 'vs2')).data.stageAtVisit, 'RETURN_VISIT');
+  // The householder becomes a Return Visit; a later save (an app that drops the field, or one that sends another
+  // value) keeps the first stage.
+  const hh = await store.get('interestedPeople', 'hh_stage');
+  await put('interestedPeople', 'hh_stage', { ...hh.data, pipelineStage: 'RETURN_VISIT' });
+  assert.equal(await push('vs1', { ...visit, topicDiscussed: 'edited' }), 'ok');
+  assert.equal(await push('vs2', { ...visit, stageAtVisit: 'BIBLE_STUDY' }), 'ok');
+  assert.deepEqual([(await store.get(col, 'vs1')).data.stageAtVisit, (await store.get(col, 'vs1')).data.topicDiscussed], ['BIBLE_STUDY', 'edited']);
+  assert.equal((await store.get(col, 'vs2')).data.stageAtVisit, 'RETURN_VISIT');
+  // An older visit without it stays without it (its stage then is unknown), even if a client sends one.
+  await put(col, 'vs_old', visit);
+  assert.equal(await push('vs_old', { ...visit, stageAtVisit: 'BIBLE_STUDY' }), 'ok');
+  assert.equal((await store.get(col, 'vs_old')).data.stageAtVisit, undefined);
+  // A made-up value is not stored: the current stage is used instead.
+  assert.equal(await push('vs3', { ...visit, stageAtVisit: 'NOT_A_STAGE' }), 'ok');
+  assert.equal((await store.get(col, 'vs3')).data.stageAtVisit, 'RETURN_VISIT');
+});

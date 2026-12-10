@@ -60,6 +60,34 @@ const companionPull = (req) => {
 export const COMPANION_FIELDS = ['visitedByNames', 'companionOrigin'];
 const keepsCompanionFields = (collection) => collection === 'interestedPeople' || /^interestedPeople\/[^/]+\/visits$/.test(collection);
 
+const PIPELINE_STAGES = new Set(['SEARCHING', 'RETURN_VISIT', 'BIBLE_STUDY', 'UNASSIGNED_HH']);
+
+/**
+ * A visit keeps the householder's stage at the time it was made (`stageAtVisit`), so a month's Bible Study count does
+ * not change when the householder's status changes later (MCT and GoPreach count a Bible Study visit by it, and fall
+ * back to the current status only for older visits that have none). Stamped once: a new visit takes the stage its app
+ * sent (made offline, it knows the stage of that moment), else the householder's current stage; every later write keeps
+ * the first value, whatever the writing app sends or leaves out. Older visits without it are left without it (their
+ * stage at the time is unknown).
+ */
+export async function withStageAtVisit(collection, data, existing, get) {
+  const m = /^interestedPeople\/([^/]+)\/visits$/.exec(collection);
+  if (!m || data == null) return data;
+  if (existing && !existing.deleted) {
+    const kept = existing.data?.stageAtVisit;
+    if (kept == null) {
+      const { stageAtVisit, ...rest } = data;
+      return stageAtVisit === undefined ? data : rest;
+    }
+    return data.stageAtVisit === kept ? data : { ...data, stageAtVisit: kept };
+  }
+  if (PIPELINE_STAGES.has(data.stageAtVisit)) return data;
+  const parent = await get('interestedPeople', m[1]);
+  const stage = parent && !parent.deleted ? parent.data?.pipelineStage : null;
+  const { stageAtVisit, ...rest } = data;
+  return PIPELINE_STAGES.has(stage) ? { ...rest, stageAtVisit: stage } : rest;
+}
+
 /**
  * Builds the API. `store` is a MemoryStore or MysqlStore (see store.js).
  *
@@ -236,6 +264,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
           if (op.op === 'set' && collection === 'people' && existing && !existing.deleted && existing.data?.temporaryPassword != null && !('temporaryPassword' in data) && !(await mayViewTemporaryPassword(actor, await loadGrant(req.personId, tx.get), id, tx.get))) {
             data = { ...data, temporaryPassword: existing.data.temporaryPassword };
           }
+          if (op.op === 'set') data = await withStageAtVisit(collection, data, existing, tx.get);
           const verdict = await authorizeWrite(actor, op.op, collection, id, data, existing, tx.get);
           if (!verdict.ok) return { status: 'denied', reason: verdict.reason };
           // A device that says which version it last saw never overwrites a newer one, and never brings back a document that was deleted since.
