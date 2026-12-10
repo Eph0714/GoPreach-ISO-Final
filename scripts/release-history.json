@@ -906,6 +906,14 @@
     "date": "2026-12-07",
     "notes": "Remember me now works for several accounts on one phone: after you type a remembered username, its password is filled in, stays hidden (it cannot be shown), and you still tap Sign In. Changing the username clears it; unticking Remember me forgets that account right away. Log Out still closes everything and returns to the login screen; signing in again opens your home screen. Your saved records are kept when updating.",
     "channel": "direct (production key)",
+    "status": "Previous"
+  },
+  {
+    "version": "1.169.81",
+    "versionCode": 314,
+    "date": "2026-12-10",
+    "notes": "Record Preaching Activity (open it from Send Report): record a day's preaching time, credit hours, Bible Studies and remarks, with the month's summary and Preaching History on the same page. Each day is one record; edit or delete each of its activities, and restore deleted ones from the Recycle Bin. Activities recorded in Ministry Coordinates Tracker show here, and yours show there. Time is shown as recorded (for example 2h 30 min); the hours sent keep the half-hour rule. Each visit keeps the householder's status at the time, so a Bible Study counts in the month it was studied. Your saved records are kept when updating.",
+    "channel": "direct (production key)",
     "status": "Current"
   }
 ]
