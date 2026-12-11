@@ -183,10 +183,16 @@ export function mountSecurity(app, { store, auth, enabled, mailer = null, issue,
     await store.deleteRefreshTokensBySession(personId, sessionId); // it can no longer renew; its access token is refused on the very next call (auth.js)
     return true;
   }
-  async function revokeMany(personId, { except = null, by, reason }) {
+  /**
+   * [keepCompanion]: Ministry Coordinates Tracker links stay. They were approved by an officer, not made with the password, so a password change the person
+   * made (or a recovery) does not make them outdated: MCT asks for the new password at its next online unlock (credentialStamp) instead of losing its link
+   * and its sync. An administrator's reset still ends them.
+   */
+  async function revokeMany(personId, { except = null, by, reason, keepCompanion = false }) {
     let n = 0;
     for (const s of await store.secList('dsession', personId, { limit: 1000 })) {
       if (s.id === except || s.data.status === 'revoked') continue;
+      if (keepCompanion && s.data.authMethod === 'companion-link') continue;
       if (await revokeSession(personId, s.id, { by, reason })) n += 1;
     }
     return n;
@@ -821,8 +827,10 @@ export function mountSecurity(app, { store, auth, enabled, mailer = null, issue,
     // tokens, as a password change keeps the device it was made on. Every other session still ends.
     const keep = await callerSession(req, personId);
     await store.setPassword(personId, await hashPassword(newPassword));
-    await store.deleteRefreshTokens(personId);
-    const ended = await revokeMany(personId, { except: keep, by: 'recovery', reason: 'account-recovery' });
+    // Ministry Coordinates Tracker links stay (see revokeMany): MCT then asks for the new password at its next online unlock.
+    const companion = (await store.secList('dsession', personId, { limit: 1000 })).filter((s) => s.data.status === 'active' && s.data.authMethod === 'companion-link').map((s) => s.id);
+    await store.deleteRefreshTokens(personId, { keepSessionIds: companion });
+    const ended = await revokeMany(personId, { except: keep, by: 'recovery', reason: 'account-recovery', keepCompanion: true });
     await removeTrust(personId);
     const s = await a2fa(personId);
     await saveA2fa(personId, { enabled: false, recoveryEmail: s.recoveryEmail ?? null }); // two-factor and device approval start again from nothing
@@ -844,8 +852,12 @@ export function mountSecurity(app, { store, auth, enabled, mailer = null, issue,
   return {
     gate, createSession, event, deviceInfo, approvalRequired, deviceIsTrusted, approvalSettings,
     /** The account's password changed: every other session ends and no trusted device stays trusted. */
+    /** The active Ministry Coordinates Tracker links of [personId] (their refresh tokens are kept through a password change, see revokeMany). */
+    async companionSessionIds(personId) {
+      return (await store.secList('dsession', personId, { limit: 1000 })).filter((s) => s.data.status === 'active' && s.data.authMethod === 'companion-link').map((s) => s.id);
+    },
     async onPasswordChanged(personId, keepSessionId) {
-      const n = await revokeMany(personId, { except: keepSessionId ?? null, by: 'system', reason: 'password-changed' });
+      const n = await revokeMany(personId, { except: keepSessionId ?? null, by: 'system', reason: 'password-changed', keepCompanion: true });
       await removeTrust(personId);
       await event(personId, 'PASSWORD_CHANGED', { sessionId: keepSessionId ?? null, notify: true, meta: { otherSessionsEnded: n } });
     },

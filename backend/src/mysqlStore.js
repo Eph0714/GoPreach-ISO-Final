@@ -121,6 +121,20 @@ export class MysqlStore {
           const cur = await tx.get(collection, id);
           return write(collection, id, cur?.data ?? {}, true, actor);
         },
+        // The sign-in account, in the same transaction as the documents: a username and its password change together or not at all.
+        getAccount: async (personId) => {
+          const [rows] = await conn.query('SELECT person_id, pw_hash, disabled FROM accounts WHERE person_id = ? FOR UPDATE', [personId]);
+          return rows.length ? { personId: rows[0].person_id, pwHash: rows[0].pw_hash, disabled: !!rows[0].disabled } : null;
+        },
+        createAccount: async (personId, pwHash) => {
+          const now = Date.now();
+          const [res] = await conn.query('INSERT IGNORE INTO accounts (person_id, pw_hash, created_at, updated_at) VALUES (?, ?, ?, ?)', [personId, pwHash, now, now]);
+          return res.affectedRows === 1;
+        },
+        setPassword: async (personId, pwHash) => {
+          const now = Date.now();
+          await conn.query('UPDATE accounts SET pw_hash = ?, updated_at = ?, password_changed_at = ? WHERE person_id = ?', [pwHash, now, now, personId]);
+        },
       };
       const result = await fn(tx);
       await conn.query("UPDATE counters SET value = ? WHERE name = 'seq'", [seq]);
@@ -260,7 +274,11 @@ export class MysqlStore {
     return { personId: rows[0].person_id, authTime: Number(rows[0].auth_time), sessionId: rows[0].session_id ?? null };
   }
 
-  async deleteRefreshTokens(personId) { await this.pool.query('DELETE FROM refresh_tokens WHERE person_id = ?', [personId]); }
+  /** [keepSessionIds]: device sessions whose tokens stay (Ministry Coordinates Tracker links kept through a password change). */
+  async deleteRefreshTokens(personId, { keepSessionIds = [] } = {}) {
+    if (!keepSessionIds.length) return void (await this.pool.query('DELETE FROM refresh_tokens WHERE person_id = ?', [personId]));
+    await this.pool.query('DELETE FROM refresh_tokens WHERE person_id = ? AND (session_id IS NULL OR session_id NOT IN (?))', [personId, keepSessionIds]);
+  }
 
   // ---- short-lived sign-in challenges: a pending login request, an e-mail code (see loginApproval.js) ----
   async putChallenge(id, { personId, kind, data, expiresAt }) {

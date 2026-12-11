@@ -223,7 +223,8 @@ export function mountAccounts(app, store, auth, { secret = config.authSecret, fi
         const me = await tx.get('people', req.personId);
         if (me && !me.deleted && me.data?.temporaryPassword != null) await tx.put('people', req.personId, { ...me.data, temporaryPassword: null }, req.personId);
       });
-      await store.deleteRefreshTokens(req.personId); // every other signed-in phone must sign in again
+      // Every other signed-in phone must sign in again; Ministry Coordinates Tracker links stay (MCT asks for the new password at its next unlock).
+      await store.deleteRefreshTokens(req.personId, { keepSessionIds: await sec.companionSessionIds(req.personId) });
       await quick.revokeAll(req.personId); // a PIN / pattern never outlives the password it was set up with
       await sec.onPasswordChanged(req.personId, req.sessionId); // their sessions end now, trusted devices are no longer trusted
       res.json(await issue(req.personId, req.authTime, req.sessionId));

@@ -472,6 +472,8 @@ test('Security Login: the linked app checks the GoPreach username and password, 
   const me0 = (await getJ('/v1/companion/me', linked.accessToken)).body;
   assert.equal(me0.hasCredentials, true);
   assert.equal(me0.username, 'carla.credo');
+  assert.equal(typeof me0.credentialStamp, 'string', 'a fingerprint of the current password, so MCT notices a change made elsewhere');
+  assert.equal(me0.credentialStamp.length, 22);
 
   // Use Existing Credentials: both parts must be right, and a refusal never says which part was wrong.
   const wrongPw = await post('/v1/companion/credentials/verify', { username: 'carla.credo', password: 'nope' }, linked.accessToken);
@@ -484,6 +486,7 @@ test('Security Login: the linked app checks the GoPreach username and password, 
   assert.equal(okBody.username, 'carla.credo');
   assert.ok(okBody.accessToken && okBody.refreshToken);
   assert.equal(JSON.stringify(okBody).includes('CarlaPass1'), false, 'the password is never sent back');
+  assert.equal(okBody.credentialStamp, me0.credentialStamp, 'verifying changes nothing');
 
   // Update Credentials: something to change, good values, the current ones first.
   let token = okBody.accessToken;
@@ -502,7 +505,10 @@ test('Security Login: the linked app checks the GoPreach username and password, 
   assert.equal((await (await post('/v1/public/lookup-username', { username: 'carla.credo' })).json()).person, null);
   assert.equal((await post('/v1/auth/login', { email: 'cred01@gopreach.app', password: 'CarlaPass1' })).status, 401);
   assert.equal((await post('/v1/auth/login', { email: 'cred01@gopreach.app', password: 'CarlaNew22' })).status, 200);
-  assert.equal((await getJ('/v1/companion/me', token)).body.username, 'carla.new');
+  const me1 = (await getJ('/v1/companion/me', token)).body;
+  assert.equal(me1.username, 'carla.new');
+  assert.notEqual(u.credentialStamp, me0.credentialStamp, 'a new password, a new fingerprint');
+  assert.equal(me1.credentialStamp, u.credentialStamp);
   const refreshed = await post('/v1/auth/refresh', { refreshToken: u.refreshToken });
   assert.equal(refreshed.status, 200, "this device's new refresh token works");
   token = (await refreshed.json()).accessToken;
@@ -514,6 +520,47 @@ test('Security Login: the linked app checks the GoPreach username and password, 
   // A publisher without a GoPreach username is told so (they create one instead).
   const juan = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, (await login('go0001', 'Overseer1')).accessToken);
   assert.equal((await post('/v1/companion/credentials/verify', { username: 'juan', password: 'Whatever1' }, juan.accessToken)).status, 404);
+});
+
+test('replacing the shared sign-in is all or nothing: a failure keeps the current username and password', async () => {
+  await put('people', 'atom01', person('Ana', 'Atomic', { username: 'ana.atomic' }));
+  await put('roleAssignments', 'ra_atom01', { personId: 'atom01', congregationId: 'congA', roleType: 'PUBLISHER:REGULAR_PUBLISHER', status: 'ACTIVE', groupId: 'g2' });
+  await store.createAccount('atom01', await hashPassword('AnaPass11'));
+  const linked = await link({ firstName: 'Ana', lastName: 'Atomic' }, (await login('sec001', 'Secretary1')).accessToken);
+  const stamp0 = (await getJ('/v1/companion/me', linked.accessToken)).body.credentialStamp;
+  const realTx = store.transaction;
+  // The password write fails after the new username was written in the same transaction.
+  store.transaction = (fn) => realTx.call(store, (tx) => fn({ ...tx, setPassword: async () => { throw new Error('disk full'); } }));
+  try {
+    const r = await post('/v1/companion/credentials/update', { username: 'ana.atomic', password: 'AnaPass11', newUsername: 'ana.next', newPassword: 'AnaNext22' }, linked.accessToken);
+    assert.ok(r.status >= 500, `failed (${r.status})`);
+  } finally {
+    store.transaction = realTx;
+  }
+  assert.equal((await (await post('/v1/public/lookup-username', { username: 'ana.atomic' })).json()).person.id, 'atom01', 'the old username is kept');
+  assert.equal((await (await post('/v1/public/lookup-username', { username: 'ana.next' })).json()).person, null, 'the new username was rolled back');
+  assert.equal((await post('/v1/auth/login', { email: 'atom01@gopreach.app', password: 'AnaPass11' })).status, 200, 'the old password still works');
+  assert.equal((await getJ('/v1/companion/me', linked.accessToken)).body.credentialStamp, stamp0);
+});
+
+test('a password changed in GoPreach keeps the MCT link (no new approval); other GoPreach sign-ins end; the fingerprint changes', async () => {
+  await put('people', 'pwch01', person('Pia', 'Change', { username: 'pia.change' }));
+  await put('roleAssignments', 'ra_pwch01', { personId: 'pwch01', congregationId: 'congA', roleType: 'PUBLISHER:REGULAR_PUBLISHER', status: 'ACTIVE', groupId: 'g2' });
+  await store.createAccount('pwch01', await hashPassword('PiaPass11'));
+  const linked = await link({ firstName: 'Pia', lastName: 'Change' }, (await login('sec001', 'Secretary1')).accessToken);
+  const stamp0 = (await getJ('/v1/companion/me', linked.accessToken)).body.credentialStamp;
+  const phone = await (await post('/v1/auth/login', { email: 'pwch01@gopreach.app', password: 'PiaPass11' })).json();
+  const other = await (await post('/v1/auth/login', { email: 'pwch01@gopreach.app', password: 'PiaPass11' })).json();
+  assert.ok(phone.accessToken && other.refreshToken);
+
+  // The GoPreach app changes the password.
+  assert.equal((await post('/v1/auth/password', { newPassword: 'PiaNew2026' }, phone.accessToken)).status, 200);
+  assert.equal((await post('/v1/auth/refresh', { refreshToken: other.refreshToken })).status, 401, 'another GoPreach sign-in ends');
+  const renewed = await post('/v1/companion/refresh', { refreshToken: linked.refreshToken });
+  assert.equal(renewed.status, 200, 'the MCT link stays');
+  const me = (await getJ('/v1/companion/me', (await renewed.json()).accessToken)).body;
+  assert.notEqual(me.credentialStamp, stamp0, 'MCT sees that the password changed and asks for the new one');
+  assert.equal((await post('/v1/auth/login', { email: 'pwch01@gopreach.app', password: 'PiaPass11' })).status, 401, 'the old password no longer works');
 });
 
 test('a device asking again replaces its own waiting request; there is no cap of 3 per publisher (nobody can block a link by filling it)', async () => {

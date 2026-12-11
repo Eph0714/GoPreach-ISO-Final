@@ -40,6 +40,9 @@ import { groupMembersOf } from './ministryScope.js';
  *        congregation-wide roles: the congregation; an FS Group Overseer / Servant / Assistant: that group's publishers; everyone else: their own. { changes, cursor, hasMore, scopeHash }
  *   POST /v1/companion/visible       { ids }  -> { gone }  which of these interestedPeople ids the caller may no longer read (deleted, transferred, privilege removed)
  *   POST /v1/companion/credentials   { username, password }  -> creates the shared sign-in for the linked publisher (only if none exists); valid in GoPreach at once
+ *   POST /v1/companion/credentials/update { username, password, newUsername?, newPassword? } -> replaces the shared sign-in after the current one is proven (MCT's
+ *        username and password replacing an existing GoPreach login). Username and password change in ONE transaction; a new password ends every other session.
+ *        `me`, create, verify and update answer `credentialStamp` (see credentialStamp) so MCT's app lock follows a password changed in GoPreach.
  *   Writes use POST /v1/sync/push (every existing rule applies), with `opId` for idempotency.
  */
 export const LINK_REQUEST_MS = 7 * 86_400_000;
@@ -72,7 +75,16 @@ const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v']);
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const newId = () => randomBytes(18).toString('base64url');
-const str = (v, max = 80) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '');
+/**
+ * A short fingerprint of the account's current password (keyed with the server secret, so it says nothing about the password), or null without an account.
+ * It changes whenever the password changes, wherever that happens (GoPreach app, website, recovery, an officer's reset, MCT): MCT compares it with the one it
+ * saw when its app lock was last confirmed against GoPreach, so a password changed elsewhere is asked for online instead of the old one.
+ */
+export function credentialStamp(personId, account) {
+  if (!account?.pwHash) return null;
+  return createHash('sha256').update(`mct-credential-stamp\0${config.authSecret}\0${personId}\0${account.pwHash}`).digest('base64url').slice(0, 22);
+}
+const str =(v, max = 80) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max) : '');
 
 // ---- names ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 /** Lower case, no accents, no punctuation, single spaces. */
@@ -338,6 +350,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       const groupId = (scope.kind === 'group' ? scope.groupId : null) ?? actor.groupId ?? (await list('roleAssignments', actor.congregationId ?? '')).map((r) => r.data ?? {}).find((a) => a.personId === req.personId && a.status === 'ACTIVE' && a.groupId)?.groupId ?? null;
       const group = groupId ? await get('groups', groupId) : null;
       const p = person.data;
+      const account = await store.getAccount(req.personId);
       // Group House Holder Record: an Overseer, Servant or Assistant of the FS Group gets the group's publishers (names only, the people whose records the
       // scoped pull already sends), so the module can count the publishers who have no records yet. Nobody else gets the list.
       let groupRole = null;
@@ -379,7 +392,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
         groupColor: group && !group.deleted && /^#[0-9A-Fa-f]{6}$/.test(String(group.data.color ?? '')) ? String(group.data.color).toUpperCase() : null,
         activeRole: actor.adminRole, roles, wideRoles: actor.assignedWideRoles.filter((r) => CONGREGATION_WIDE_ROLES.includes(r)), circuitOverseer: grant.has,
         scope: { kind: scope.kind, hash: scope.hash },
-        hasCredentials: !!(await store.getAccount(req.personId)), username: p.username || null,
+        hasCredentials: !!account, credentialStamp: credentialStamp(req.personId, account), username: p.username || null,
         serverTime: Date.now(), validUntil: Date.now() + PRIVILEGE_TTL_MS,
       });
     } catch (e) { fail(res, e, 'me'); }
@@ -476,16 +489,19 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
     const bad = credentialProblem(username, password);
     if (bad) return { status: 422, body: bad };
     if (await store.getAccount(personId)) return { status: 409, body: { error: 'account-exists' } };
+    const pwHash = await hashPassword(password); // slow: before the transaction
+    // The username on the publisher record and the password account are written together or not at all (every check comes before the first write).
     const refused = await store.transaction(async (tx) => {
       const person = await tx.get('people', personId);
       if (!personOk(person)) return { status: 403, body: { error: 'account-inactive' } };
+      if (await tx.getAccount(personId)) return { status: 409, body: { error: 'account-exists' } };
       const taken = (await tx.list('people')).some((r) => r.id !== personId && String(r.data.username ?? '').toLowerCase() === username.toLowerCase());
       if (taken) return { status: 409, body: { error: 'username-taken' } };
+      if (!(await tx.createAccount(personId, pwHash))) return { status: 409, body: { error: 'account-exists' } };
       await tx.put('people', personId, { ...person.data, username, isTemporaryCredential: false, temporaryPassword: null }, personId);
       return null;
     });
     if (refused) return refused;
-    if (!(await store.createAccount(personId, await hashPassword(password)))) return { status: 409, body: { error: 'account-exists' } };
     await store.notePasswordChanged?.(personId);
     return null;
   }
@@ -498,7 +514,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       await sec.event(req.personId, 'COMPANION_CREDENTIALS_CREATED', { sessionId: req.sessionId, notify: true, meta: { username } });
       await audit(store, req.personId, 'ACCOUNT_CREATED_FROM_COMPANION', 'Person', req.personId, `username "${username}" created from Ministry Coordinates Tracker`);
       // The password was just typed: the new tokens count as a recent sign-in (needed to add a recovery e-mail next).
-      res.status(201).json({ ok: true, username, ...(await issue(req.personId, Date.now(), req.sessionId)) });
+      res.status(201).json({ ok: true, username, credentialStamp: credentialStamp(req.personId, await store.getAccount(req.personId)), ...(await issue(req.personId, Date.now(), req.sessionId)) });
     } catch (e) { fail(res, e, 'credentials'); }
   });
 
@@ -537,7 +553,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       if (refused) return res.status(refused.status).json(refused.body);
       await sec.event(req.personId, 'COMPANION_CREDENTIALS_VERIFIED', { sessionId: req.sessionId, meta: { use: 'security-login' } });
       const person = await get('people', req.personId);
-      res.json({ ok: true, username: person.data.username ?? null, ...(await issue(req.personId, Date.now(), req.sessionId)) });
+      res.json({ ok: true, username: person.data.username ?? null, credentialStamp: credentialStamp(req.personId, await store.getAccount(req.personId)), ...(await issue(req.personId, Date.now(), req.sessionId)) });
     } catch (e) { fail(res, e, 'credentials verify'); }
   });
 
@@ -559,9 +575,12 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
     try {
       const refused = await checkOwnCredentials(req.personId, b.username, b.password);
       if (refused) return res.status(refused.status).json(refused.body);
+      const pwHash = wantsPassword ? await hashPassword(b.newPassword) : null; // slow: before the transaction
+      // The new username and the new password are written together or not at all: any failure keeps the current sign-in.
       const outcome = await store.transaction(async (tx) => {
         const person = await tx.get('people', req.personId);
         if (!personOk(person)) return { status: 403, body: { error: 'account-inactive' } };
+        if (!(await tx.getAccount(req.personId))) return { status: 404, body: { error: 'no-credentials' } };
         const nameChanged = wantsName && newUsername !== person.data.username;
         if (nameChanged) {
           const taken = (await tx.list('people')).some((r) => r.id !== req.personId && String(r.data.username ?? '').toLowerCase() === newUsername.toLowerCase());
@@ -570,20 +589,21 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
         if (nameChanged || (wantsPassword && person.data.temporaryPassword != null)) {
           await tx.put('people', req.personId, { ...person.data, ...(nameChanged ? { username: newUsername } : {}), ...(wantsPassword ? { temporaryPassword: null } : {}) }, req.personId);
         }
+        if (pwHash) await tx.setPassword(req.personId, pwHash);
         return { nameChanged, username: nameChanged ? newUsername : person.data.username };
       });
       if (outcome.status) return res.status(outcome.status).json(outcome.body);
       if (wantsPassword) {
-        await store.setPassword(req.personId, await hashPassword(b.newPassword));
         await store.notePasswordChanged?.(req.personId);
-        await store.deleteRefreshTokens(req.personId); // every other signed-in phone must sign in again
+        // Every GoPreach sign-in made with the old password ends; this publisher's other MCT links stay (each asks for the new password at its next unlock).
+        await store.deleteRefreshTokens(req.personId, { keepSessionIds: await sec.companionSessionIds(req.personId) });
         await quick?.revokeAll(req.personId);
         await sec.onPasswordChanged(req.personId, req.sessionId);
       }
       const what = [outcome.nameChanged && `username changed to "${outcome.username}"`, wantsPassword && 'password changed'].filter(Boolean).join(', ') || 'no change';
       await sec.event(req.personId, 'COMPANION_CREDENTIALS_UPDATED', { sessionId: req.sessionId, notify: true, meta: { usernameChanged: outcome.nameChanged, passwordChanged: wantsPassword } });
       await audit(store, req.personId, 'CREDENTIALS_UPDATED_FROM_COMPANION', 'Person', req.personId, `${what} from Ministry Coordinates Tracker`);
-      res.json({ ok: true, username: outcome.username, usernameChanged: outcome.nameChanged, passwordChanged: wantsPassword, ...(await issue(req.personId, Date.now(), req.sessionId)) });
+      res.json({ ok: true, username: outcome.username, usernameChanged: outcome.nameChanged, passwordChanged: wantsPassword, credentialStamp: credentialStamp(req.personId, await store.getAccount(req.personId)), ...(await issue(req.personId, Date.now(), req.sessionId)) });
     } catch (e) { fail(res, e, 'credentials update'); }
   });
 

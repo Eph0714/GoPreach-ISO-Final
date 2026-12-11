@@ -59,9 +59,25 @@ export class MemoryStore {
           const cur = await tx.get(collection, id);
           return this.stage(staged, collection, id, cur?.data ?? {}, true, actor);
         },
+        // Sign-in accounts change with the documents, at commit (see MysqlStore.transaction).
+        getAccount: async (personId) => {
+          if (accounts.has(personId)) { const a = accounts.get(personId); return { personId, pwHash: a.pwHash, disabled: !!a.disabled }; }
+          return this.getAccount(personId);
+        },
+        createAccount: async (personId, pwHash) => {
+          if (accounts.has(personId) || (this.accounts ??= new Map()).has(personId)) return false;
+          accounts.set(personId, { pwHash, disabled: false });
+          return true;
+        },
+        setPassword: async (personId, pwHash) => {
+          const cur = accounts.get(personId) ?? (this.accounts ??= new Map()).get(personId);
+          if (cur) accounts.set(personId, { ...cur, pwHash, passwordChangedAt: Date.now() });
+        },
       };
+      const accounts = new Map();
       const result = await fn(tx);
       for (const [k, v] of staged) this.docs.set(k, v);
+      for (const [id, a] of accounts) (this.accounts ??= new Map()).set(id, a);
       return result;
     });
     this.queue = run.catch(() => {});
@@ -182,7 +198,9 @@ export class MemoryStore {
   /** Drops every challenge that expired more than `graceMs` ago; returns how many. */
   async purgeChallenges(graceMs = 3_600_000) { const m = (this.challenges ??= new Map()); let n = 0; for (const [k, c] of m) if (c.expiresAt < Date.now() - graceMs) { m.delete(k); n += 1; } return n; }
 
-  async deleteRefreshTokens(personId) { for (const [k, v] of (this.refresh ??= new Map())) if (v.personId === personId) this.refresh.delete(k); }
+  async deleteRefreshTokens(personId, { keepSessionIds = [] } = {}) {
+    for (const [k, v] of (this.refresh ??= new Map())) if (v.personId === personId && !(v.sessionId && keepSessionIds.includes(v.sessionId))) this.refresh.delete(k);
+  }
 
   // ---- security documents: device sessions, 2FA settings, trusted devices and the append-only security log (see security.js) ----
   // kind: 'dsession' | 'a2fa' | 'trusted' | 'secevent'. Documents are small JSON objects owned by one person.
