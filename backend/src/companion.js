@@ -366,6 +366,9 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
           groupMembers.push({ personId: id, name: displayName(d), firstName: d.firstName ?? '', middleInitial: d.middleInitial ?? null, lastName: d.lastName ?? '', extensionName: d.extensionName ?? null });
         }
       }
+      // FS Group Activity Log: offered to an Overseer, Servant or Assistant of an FS Group (also one with a congregation-wide role), for that group only.
+      const activityGroupId = actor.congregationId ? await officerGroupOf(store, get, actor, actor.congregationId) : null;
+      const activityGroup = activityGroupId ? await get('groups', activityGroupId) : null;
       // The FS Group's assigned territory (place names only, of the person's own group): the default Municipality / Barangay choices of the
       // Householder Records filters, the same ones GoPreach offers. Nobody gets another group's territory.
       const territories = [];
@@ -388,6 +391,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
         name: displayName(p), firstName: p.firstName ?? '', middleInitial: p.middleInitial ?? null, lastName: p.lastName ?? '', extensionName: p.extensionName ?? null,
         congregationId: actor.congregationId, congregation: await congregationName(actor.congregationId),
         groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null, groupRole, groupMembers,
+        groupActivity: activityGroupId ? { groupId: activityGroupId, group: activityGroup && !activityGroup.deleted ? str(activityGroup.data.name, 120) || null : null } : null,
         // The FS Group's own colour (its territory on the Territory Map), as GoPreach draws it.
         groupColor: group && !group.deleted && /^#[0-9A-Fa-f]{6}$/.test(String(group.data.color ?? '')) ? String(group.data.color).toUpperCase() : null,
         activeRole: actor.adminRole, roles, wideRoles: actor.assignedWideRoles.filter((r) => CONGREGATION_WIDE_ROLES.includes(r)), circuitOverseer: grant.has,

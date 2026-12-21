@@ -3,6 +3,7 @@ import { createStore } from './store.js';
 import { createApp } from './app.js';
 import { smtpMailer } from './loginApproval.js';
 import { purgeCompanionDocs } from './companion.js';
+import { purgeGroupActivity } from './groupActivity.js';
 
 /**
  * The server starts listening FIRST and connects to the database in the background, so a wrong database setting shows up
@@ -71,6 +72,7 @@ const server = app.listen(config.port, () => console.log(`GoPreach API listening
 const purgeTimer = setInterval(() => {
   store?.purgeChallenges?.().catch((e) => console.error('Challenge cleanup failed:', e.code ?? e.message));
   purgeCompanionDocs(store).catch((e) => console.error('Companion cleanup failed:', e.code ?? e.message));
+  purgeGroupActivity(store).catch((e) => console.error('Activity log cleanup failed:', e.code ?? e.message)); // kept about 13 months
 }, 3_600_000);
 purgeTimer.unref();
 

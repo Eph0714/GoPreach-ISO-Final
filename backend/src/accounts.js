@@ -11,6 +11,7 @@ import { mountLoginApproval } from './loginApproval.js';
 import { mountSecurity } from './security.js';
 import { mountQuickLogin } from './quickLogin.js';
 import { mountCompanion } from './companion.js';
+import { logSignIn } from './groupActivity.js';
 
 /**
  * GoPreach's own sign-in (replaces Firebase Auth). The app still signs in with "<personId>@<domain>" and a password.
@@ -83,7 +84,7 @@ export function mountAccounts(app, store, auth, { secret = config.authSecret, fi
   }
   const refuseActive = (res, active) => res.status(409).json({ error: 'session-active', device: active.device ?? null, lastActiveAt: active.lastActiveAt });
 
-  const sec = mountSecurity(app, { store, auth, enabled, mailer, issue, secret, limits: limits.security });
+  const sec = mountSecurity(app, { store, auth, enabled, mailer, issue, secret, limits: limits.security, onSignIn: (personId, s) => logSignIn(store, personId, s) });
   // Older apps still ask for login requests: there are none any more (devices no longer queue behind one session), so they simply see an empty list.
   const approvals = mountLoginApproval(app, {
     store, auth, enabled, mailer, limits: limits.approval, requestMs: loginRequestMs, getSettings: () => sec.approvalSettings(),
@@ -173,7 +174,7 @@ export function mountAccounts(app, store, auth, { secret = config.authSecret, fi
         const session = await store.getSession(row.personId);
         if (session ? session.sessionId !== sessionId : sessionId) return res.status(401).json({ error: 'session-ended' }); // replaced or ended elsewhere
         if (!session) { // a sign-in from before sessions existed becomes a device session
-          const ds = await sec.createSession(row.personId, sec.deviceInfo(null), null, 'password');
+          const ds = await sec.createSession(row.personId, sec.deviceInfo(null), null, 'password', { quiet: true });
           sessionId = ds.sessionId;
         } else await store.touchSession(row.personId, sessionId, Date.now());
       }

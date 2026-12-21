@@ -127,7 +127,7 @@ const maskIp = (ip) => {
 };
 export const sessionStatus = (d, now = Date.now()) => (d.status === 'revoked' ? 'revoked' : now - d.lastActiveAt > SESSION_EXPIRES_MS ? 'expired' : 'active');
 
-export function mountSecurity(app, { store, auth, enabled, mailer = null, issue, secret = config.authSecret, limits = {}, trustedDays = TRUSTED_DAYS }) {
+export function mountSecurity(app, { store, auth, enabled, mailer = null, issue, secret = config.authSecret, limits = {}, trustedDays = TRUSTED_DAYS, onSignIn = null }) {
   const verifyLimit = rateLimit({ windowMs: 10 * 60_000, max: 40, key: (req) => `${req.ip}|${String(req.body?.challengeId ?? '').slice(0, 40)}`, ...limits.verify });
   const actLimit = rateLimit({ windowMs: 10 * 60_000, max: 60, key: (req) => req.personId ?? req.ip, ...limits.act });
   const recent = (req) => Date.now() - (req.authTime ?? 0) <= RECENT_LOGIN_MS;
@@ -165,13 +165,15 @@ export function mountSecurity(app, { store, auth, enabled, mailer = null, issue,
   }
 
   /** A device session is created ONLY after the sign-in is complete (password, and the second factor when the account has one). */
-  async function createSession(personId, info, ip, authMethod) {
+  async function createSession(personId, info, ip, authMethod, { quiet = false } = {}) {
     await cancelRecoveries(personId, 'signed-in'); // the real owner signing in ends any recovery started in their name
     const sessionId = newId();
     const known = (await store.secList('dsession', personId, { limit: 200 })).some((s) => s.data.deviceId && s.data.deviceId === info.deviceId);
     const doc = { sessionId, ...info, ip: maskIp(ip), location: null, authMethod, createdAt: Date.now(), lastActiveAt: Date.now(), status: 'active', revokedAt: null, revokedBy: null, revokedReason: null, customName: null };
     await store.secPut('dsession', sessionId, personId, doc);
     await event(personId, 'LOGIN_SUCCESS', { sessionId, deviceId: info.deviceId, meta: { method: authMethod, device: info.name } });
+    // The FS Group Activity Log (groupActivity.js): a real sign-in, never an old session converted on refresh ([quiet]).
+    if (onSignIn && !quiet) await onSignIn(personId, { sessionId, method: authMethod });
     if (!known) await event(personId, 'NEW_DEVICE_LOGIN', { sessionId, deviceId: info.deviceId, notify: true, meta: { device: info.name, os: info.os, ip: doc.ip, at: doc.createdAt } });
     return doc;
   }

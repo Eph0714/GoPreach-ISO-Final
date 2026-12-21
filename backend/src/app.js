@@ -21,6 +21,7 @@ import { mountPublisherEdit } from './publisherEdit.js';
 import { mountDuplicates } from './duplicates.js';
 import { mountMinistryHistory, recordMinistryEvents } from './ministryHistory.js';
 import { mountAppReleases } from './appReleases.js';
+import { mountGroupActivity, activitiesFor, logActivities, memberGroupOf, activityTime } from './groupActivity.js';
 import { mountAccounts } from './accounts.js';
 import { companionScope } from './companion.js';
 import { saveGroupTerritory, removeGroupTerritory, removeAssignment, validateSave } from './territory.js';
@@ -252,6 +253,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
   mountPublisherEdit(app, store, auth);
   mountDuplicates(app, store, auth);
   mountMinistryHistory(app, store, auth);
+  mountGroupActivity(app, store, auth);
   mountAppReleases(app, appReleases);
 
   app.post('/v1/sync/push', auth, async (req, res) => {
@@ -260,6 +262,11 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
       return res.status(400).json({ error: `ops must be an array of 1..${MAX_OPS}` });
     }
     const results = [];
+    // The FS Group Activity Log: the pusher's congregation and FS Group, looked up once per request and only when something is logged.
+    let pusherGroup = null;
+    const whereOf = async () => (pusherGroup ??= await memberGroupOf(store, req.personId));
+    // A householder deleted in this request takes its visits with it: one "Deleted a householder record", not one line per visit.
+    const deletedRecords = new Set(ops.filter((o) => o?.collection === 'interestedPeople' && o.op === 'delete').map((o) => String(o.id)));
     // One transaction per op: a rejected or malformed op can't poison the rest of the batch.
     for (const op of ops) {
       const { collection, id } = op ?? {};
@@ -277,6 +284,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
         const done = await store.secGet('cop', opKey).catch(() => null);
         if (done && done.personId === req.personId) { results.push({ collection, id, ...done.data.result, replayed: true }); continue; }
       }
+      let logged = null; // what was written, for the FS Group Activity Log (after the commit)
       try {
         const result = await store.transaction(async (tx) => {
           const actor = await loadActor(req.personId, tx.get, tx.list);
@@ -305,14 +313,28 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
             if (!existing || existing.deleted) return { status: 'ok', version: existing?.version ?? 0, seq: existing?.seq ?? 0 };
             const removed = await tx.remove(collection, id, req.personId);
             await recordMinistryEvents(tx, { collection, id, op: 'delete', before: existing.data, after: null, version: removed.version, actorId: req.personId });
+            logged = { before: existing.data, after: null };
             return { status: 'ok', ...removed };
           }
           const written = await tx.put(collection, id, data, req.personId);
           await recordMinistryEvents(tx, { collection, id, op: 'set', before: existing && !existing.deleted ? existing.data : null, after: data, version: written.version, actorId: req.personId });
-          await promoteAfterVisit(tx, collection, data, existing, req.personId);
+          const promoted = await promoteAfterVisit(tx, collection, data, existing, req.personId);
+          logged = { before: existing && !existing.deleted ? existing.data : null, after: data, promoted: promoted ? /^interestedPeople\/([^/]+)\/visits$/.exec(collection)?.[1] : null };
           return { status: 'ok', ...written };
         });
         results.push({ collection, id, ...result });
+        if (logged && result.status === 'ok') {
+          const parentGone = !logged.after && deletedRecords.has(/^interestedPeople\/([^/]+)\/visits$/.exec(collection)?.[1]);
+          const entries = parentGone ? [] : activitiesFor({ collection, id, before: logged.before, after: logged.after });
+          if (logged.promoted) {
+            entries.push({ type: 'STATUS_CHANGED', summary: 'Householder status automatically changed to Return Visit', recordId: logged.promoted, parentId: null,
+              details: [{ label: 'From', value: 'Searching' }, { label: 'To', value: 'Return Visit' }] });
+          }
+          // The time it happened on the device (a change made offline arrives later), when believable.
+          if (entries.length) {
+            await logActivities(store, { actorId: req.personId, where: await whereOf().catch(() => null), key: `${collection}_${id}_v${result.version}`, at: activityTime([op.at, logged.after?.updatedAt]), entries });
+          }
+        }
         if (opKey && result.status === 'ok') await store.secPut('cop', opKey, req.personId, { result, at: Date.now() }).catch((e) => console.error('op id not saved', e.message));
       } catch (e) {
         console.error('push op failed', collection, id, e);

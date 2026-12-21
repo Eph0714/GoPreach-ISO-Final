@@ -55,6 +55,22 @@ server's own format at their first sign-in (`scripts/import-auth.js`, `FIREBASE_
 
 Territory calls are the server version of the app's three Firestore transactions; every write transaction locks the sequence counter, so concurrent claims are serialized (tested).
 
+### FS Group Activity Log (Ministry Coordinates Tracker)
+
+What the publishers of an FS Group did, for that group's Overseer, Servant and Assistant only (`src/groupActivity.js`, tests: `test/groupActivity.test.js`).
+Entries are written by the server, never by an app: when `/v1/sync/push` saves a householder record (added, updated, status changed, moved to / restored from
+the Recycle Bin, deleted), a visit, a preaching time record or a submitted monthly report, and at every real sign-in (`createSession`). They live in
+`security_docs` (kind `gactivity`), which the sync can neither read nor write (the `gactivity` collection name is refused). An entry holds the person, the
+type, the time (an op's `at` or the document's `updatedAt` when believable, so offline changes keep their time), the record id, and the FS Group and
+congregation of that moment; a change names the fields that changed, never their values. Kept about 13 months (hourly housekeeping).
+
+| Call | Purpose |
+|---|---|
+| `GET /v1/companion/group-activity?member=&types=A,B&from=&to=&before=&limit=` | the caller's FS Group log, newest first (`next` pages); 403 `not-group-officer` for anyone who is not its Overseer, Servant or Assistant |
+| `POST /v1/companion/activity` `{ events: [{ id, type: 'LOGIN', at, method }] }` | MCT's sign-ins made offline or online (only the caller's, only `LOGIN`, once per id) |
+
+`/v1/companion/me` answers `groupActivity: { groupId, group }` to an officer (also one with a congregation-wide role), `null` to everyone else.
+
 ### Circuit Overseer: File Manager and Previous Manual Record
 
 Private to the signed-in Circuit Overseer (or the Super-Admin); not part of the sync API, so phones never mirror it. Code: `coFiles.js`, `coManual.js`,
