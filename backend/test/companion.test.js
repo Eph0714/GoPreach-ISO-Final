@@ -639,3 +639,57 @@ test('a visit keeps the householder\'s stage of that moment (stageAtVisit): stam
   assert.equal(await push('vs3', { ...visit, stageAtVisit: 'NOT_A_STAGE' }), 'ok');
   assert.equal((await store.get(col, 'vs3')).data.stageAtVisit, 'RETURN_VISIT');
 });
+
+test('automatic Return Visit: the second completed visit (another day) turns Searching into Return Visit; nothing else does', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const day = (d, h = 9) => Date.UTC(2026, 11, d, h - 8); // 9:00 in Manila
+  const base = { publisherPersonId: 'juan01', createdByPersonId: 'juan01', congregationId: 'congA', dateFound: day(1, 0) };
+  await put('interestedPeople', 'hh_auto', { ...base, name: 'AUTO ONE', pipelineStage: 'SEARCHING' });
+  await put('interestedPeople', 'hh_auto_bs', { ...base, name: 'AUTO BS', pipelineStage: 'BIBLE_STUDY' });
+  const push = async (parent, id, data, extra = {}) =>
+    (await (await post('/v1/sync/push', { ops: [{ collection: `interestedPeople/${parent}/visits`, id, op: 'set', data: { interestedPersonId: parent, createdByPersonId: 'juan01', publisherPersonId: 'juan01', ...data }, ...extra }] }, linked.accessToken)).json()).results[0];
+  const stage = async (id) => (await store.get('interestedPeople', id)).data.pipelineStage;
+
+  assert.equal((await push('hh_auto', 'a1', { visitDate: day(1), outcome: 'CALL_AGAIN' })).status, 'ok');
+  assert.equal(await stage('hh_auto'), 'SEARCHING', 'the first completed visit keeps Searching');
+  await push('hh_auto', 'a2', { visitDate: day(1, 15), outcome: 'NEXT_TOPIC' });
+  assert.equal(await stage('hh_auto'), 'SEARCHING', 'the same day counts once');
+  await push('hh_auto', 'a3', { visitDate: day(3), outcome: 'NOT_AT_HOME' });
+  await push('hh_auto', 'a4', { visitDate: day(4), outcome: 'MOVED_OUT' });
+  assert.equal(await stage('hh_auto'), 'SEARCHING', 'Not at Home / Moved Out do not count');
+  // An edit of an earlier visit is not a new visit.
+  await push('hh_auto', 'a3', { visitDate: day(3), outcome: 'CALL_AGAIN' });
+  assert.equal(await stage('hh_auto'), 'SEARCHING', 'editing never promotes');
+  await push('hh_auto', 'a5', { visitDate: day(8), outcome: 'BUSY' });
+  const after = (await store.get('interestedPeople', 'hh_auto')).data;
+  assert.equal(after.pipelineStage, 'RETURN_VISIT');
+  assert.equal(after.dateFound, day(1, 0), 'Date Found kept');
+  assert.equal(after.name, 'AUTO ONE');
+  assert.equal((await store.get('interestedPeople/hh_auto/visits', 'a5')).data.stageAtVisit, 'SEARCHING', 'the visit was made while Searching');
+
+  await push('hh_auto_bs', 'b1', { visitDate: day(1), outcome: 'CALL_AGAIN' });
+  await push('hh_auto_bs', 'b2', { visitDate: day(2), outcome: 'CALL_AGAIN' });
+  assert.equal(await stage('hh_auto_bs'), 'BIBLE_STUDY', 'a Bible Study is never changed');
+
+  // dateFound survives a GoPreach save that does not know the field.
+  const { dateFound, ...gopreachCopy } = after;
+  const g = await (await post('/v1/sync/push', { ops: [{ collection: 'interestedPeople', id: 'hh_auto', op: 'set', data: { ...gopreachCopy, remarks: 'edited in GoPreach' } }] }, linked.accessToken)).json();
+  assert.equal(g.results[0].status, 'ok');
+  assert.equal((await store.get('interestedPeople', 'hh_auto')).data.dateFound, day(1, 0));
+});
+
+test('favorites: one per person and record, read only by their owner, and offered to the MCT web app', async () => {
+  const sec = await login('sec001', 'Secretary1');
+  const linked = await link({ firstName: 'Juan', lastName: 'Dela Cruz' }, sec.accessToken);
+  const fav = { publisherPersonId: 'juan01', recordId: 'hh_juan', stage: 'RETURN_VISIT', createdAt: 1 };
+  const ok = await (await post('/v1/sync/push', { ops: [{ collection: 'favorites', id: 'juan01_hh_juan', op: 'set', data: fav }] }, linked.accessToken)).json();
+  assert.equal(ok.results[0].status, 'ok');
+  const wrongId = await (await post('/v1/sync/push', { ops: [{ collection: 'favorites', id: 'other_hh_juan', op: 'set', data: fav }] }, linked.accessToken)).json();
+  assert.equal(wrongId.results[0].status, 'denied');
+  const pulled = await getJ('/v1/sync/pull?since=0&collections=favorites', linked.accessToken);
+  assert.equal(pulled.status, 200);
+  assert.deepEqual(pulled.body.changes.map((c) => c.id), ['juan01_hh_juan']);
+  const r = await fetch(`${base}/v1/sync/pull?since=0&collections=favorites`, { headers: { Origin: 'https://eph0714.github.io', Authorization: `Bearer ${linked.accessToken}` } });
+  assert.equal(r.headers.get('access-control-allow-origin'), 'https://eph0714.github.io');
+});

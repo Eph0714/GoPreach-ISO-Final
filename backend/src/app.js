@@ -43,6 +43,8 @@ const COMPANION_PULL_COLLECTIONS = new Set([
   ...MEETING_COLLECTIONS,
   // the territory drawings of the congregation (MCT keeps its own FS Group's, read only)
   'territoryDrawings',
+  // the person's own starred householder records (owner only: the read rules send only their own)
+  'favorites',
 ]);
 /** What /v1/companion/watch looks at: everything MCT downloads, plus people, FS Groups and role assignments (they can change whose records MCT may hold). */
 /** The territory an FS Group holds: MCT reads it again (its place names come with /v1/companion/me) when the congregation's changes. */
@@ -57,7 +59,7 @@ const companionPull = (req) => {
   return names.length > 0 && names.every((c) => COMPANION_PULL_COLLECTIONS.has(c));
 };
 /** Fields only Ministry Coordinates Tracker writes (companion.js); kept on Searching / Return Visit / Bible Study records and their visits. */
-export const COMPANION_FIELDS = ['visitedByNames', 'companionOrigin'];
+export const COMPANION_FIELDS = ['visitedByNames', 'companionOrigin', 'dateFound'];
 const keepsCompanionFields = (collection) => collection === 'interestedPeople' || /^interestedPeople\/[^/]+\/visits$/.test(collection);
 
 const PIPELINE_STAGES = new Set(['SEARCHING', 'RETURN_VISIT', 'BIBLE_STUDY', 'UNASSIGNED_HH']);
@@ -86,6 +88,32 @@ export async function withStageAtVisit(collection, data, existing, get) {
   const stage = parent && !parent.deleted ? parent.data?.pipelineStage : null;
   const { stageAtVisit, ...rest } = data;
   return PIPELINE_STAGES.has(stage) ? { ...rest, stageAtVisit: stage } : rest;
+}
+
+/** Visit outcomes that count as a completed visit (the householder was met). MCT's completedVisitOutcomes: keep alike. */
+export const COMPLETED_VISIT_OUTCOMES = new Set(['CALL_AGAIN', 'NEXT_TOPIC', 'BUSY']);
+const MANILA_MS = 8 * 3600_000;
+const dayOf = (ms) => Math.floor((Number(ms) + MANILA_MS) / 86_400_000);
+
+/**
+ * A Searching record becomes a Return Visit when a NEW completed visit gives it completed visits on two different days
+ * (Asia/Manila). Same record (Date Found, details, visits kept); never the other way, never on an edit or a delete, never
+ * an Unassigned House Holder or an Inactive record. Applied here so GoPreach, its website, older apps and MCT all agree,
+ * whichever device sent the visit and in whatever order offline devices catch up. Returns the parent write, or null.
+ */
+export async function promoteAfterVisit(tx, collection, data, existing, actorId) {
+  const m = /^interestedPeople\/([^/]+)\/visits$/.exec(collection);
+  if (!m || !data || (existing && !existing.deleted) || !COMPLETED_VISIT_OUTCOMES.has(data.outcome)) return null;
+  const parent = await tx.get('interestedPeople', m[1]);
+  if (!parent || parent.deleted || parent.data?.pipelineStage !== 'SEARCHING' || parent.data?.status === 'INACTIVE') return null;
+  const days = new Set((await tx.list(collection)).filter((v) => COMPLETED_VISIT_OUTCOMES.has(v.data?.outcome) && Number.isFinite(Number(v.data?.visitDate))).map((v) => dayOf(v.data.visitDate)));
+  if (days.size < 2) return null;
+  const now = Date.now();
+  const before = parent.data;
+  const after = { ...before, pipelineStage: 'RETURN_VISIT', stageEnteredAt: now, updatedAt: now };
+  const written = await tx.put('interestedPeople', m[1], after, actorId);
+  await recordMinistryEvents(tx, { collection: 'interestedPeople', id: m[1], op: 'set', before, after, version: written.version, actorId });
+  return written;
 }
 
 /**
@@ -281,6 +309,7 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
           }
           const written = await tx.put(collection, id, data, req.personId);
           await recordMinistryEvents(tx, { collection, id, op: 'set', before: existing && !existing.deleted ? existing.data : null, after: data, version: written.version, actorId: req.personId });
+          await promoteAfterVisit(tx, collection, data, existing, req.personId);
           return { status: 'ok', ...written };
         });
         results.push({ collection, id, ...result });
