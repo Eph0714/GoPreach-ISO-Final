@@ -1174,10 +1174,8 @@ async function writeSubcollection(h, sub, { op, id, next, old, isCreate, isUpdat
     const stage = nul(parent.pipelineStage);
     const owner = nul(parent.publisherPersonId);
     if (!(await h.inMyActiveCongregationByNameOrId(cong))) return deny('Other congregation');
-    // A visit dated in a month submitted to the Circuit Overseer is locked.
-    for (const rec of [old, isDelete ? null : next]) {
-      if (rec && (await fsDayLocked(get, cong, rec.visitDate))) return deny(MONTH_LOCKED);
-    }
+    // Householder visits are never locked by the month: a visit stays editable after the Circuit Overseer received its month
+    // (the month's report figures - hours, credit hours, planner days, typed counts, monthly reports - stay locked).
     if (isCreate) {
       return verdict(nul(next.createdByPersonId) === h.me && (stage !== 'BIBLE_STUDY' || h.sa || owner === h.me), 'Not allowed to add a visit here');
     }
