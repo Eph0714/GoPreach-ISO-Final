@@ -5,6 +5,8 @@ import { MysqlCoData, attachCo } from './coStore.js';
 /** MySQL implementation of the store contract (see store.js). */
 export class MysqlStore {
   static async connect(db) {
+    // A test never touches a real database, whatever the environment says.
+    if (process.env.NODE_TEST_CONTEXT !== undefined) throw new Error('Tests never connect to a MySQL database (use the memory store)');
     const pool = mysql.createPool({
       host: db.host, port: db.port, user: db.user, password: db.password, database: db.database,
       waitForConnections: true, connectionLimit: 8, charset: 'utf8mb4',

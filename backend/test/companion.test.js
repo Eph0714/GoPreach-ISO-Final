@@ -255,6 +255,8 @@ test('pull is strictly scoped: own records for a publisher, the group for its ov
   assert.ok(!ids(wide).includes('interestedPeople:hh_congB'), 'never another congregation');
   assert.ok(!ids(wide).includes('interestedPeople:hh_unassigned'), 'never an Unassigned House Holder');
   assert.notEqual(own.scopeHash, wide.scopeHash);
+  assert.match(own.rules, /^[0-9a-f]{12}$/, 'the version of the write rules, for sending refused changes again after they change');
+  assert.equal(own.rules, wide.rules, 'the same for everyone');
 });
 
 test('visible: a transferred or deleted record is reported gone', async () => {

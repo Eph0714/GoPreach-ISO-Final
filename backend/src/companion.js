@@ -7,6 +7,19 @@ import { config } from './config.js';
 import { seal, unseal } from './security.js';
 import { audit } from './coAccess.js';
 import { groupMembersOf } from './ministryScope.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * The version of GoPreach's write rules (a hash of src/policy): sent with every download, so the companion app can send the changes
+ * GoPreach refused again, once, after the rules change (a refusal the new rules allow then goes through by itself).
+ */
+export const RULES_VERSION = (() => {
+  const dir = fileURLToPath(new URL('./policy/', import.meta.url));
+  const h = createHash('sha256');
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.js')).sort()) h.update(f).update(readFileSync(dir + f, 'utf8').replace(/\r\n/g, '\n'));
+  return h.digest('hex').slice(0, 12);
+})();
 
 /**
  * Ministry Coordinates Tracker (MCT): the companion app that shares GoPreach's publisher identity, permissions and householder records.
@@ -433,7 +446,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
         const owner = c.collection === 'interestedPeople' ? c.data?.publisherPersonId : null;
         if (owner && !(owner in publishers)) { const p = await cget('people', owner); publishers[owner] = p && !p.deleted ? displayName(p.data) : null; }
       }
-      res.json({ changes, cursor: page.length ? page[page.length - 1].seq : since, hasMore, scopeHash: scope.hash, publishers });
+      res.json({ changes, cursor: page.length ? page[page.length - 1].seq : since, hasMore, scopeHash: scope.hash, publishers, rules: RULES_VERSION });
     } catch (e) { fail(res, e, 'pull'); }
   });
 

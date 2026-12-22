@@ -7,7 +7,9 @@ import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const envFile = join(here, '..', '.env');
-if (existsSync(envFile)) {
+/** Running under node --test: the .env (the live server's settings) is never read, so a test can never reach the real database. */
+export const underTest = process.env.NODE_TEST_CONTEXT !== undefined;
+if (!underTest && existsSync(envFile)) {
   for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
     const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
     if (m && !line.trim().startsWith('#') && process.env[m[1]] === undefined) {
