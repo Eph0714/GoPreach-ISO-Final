@@ -188,3 +188,14 @@ test('deleting a householder with its visits in one upload is one entry, not one
   const entries = (await log(overseer, '?member=juan01&limit=100')).body.entries.filter((e) => e.recordId === 'hh_gone' || e.parentId === 'hh_gone');
   assert.deepEqual(entries.map((e) => e.type), ['HOUSEHOLDER_DELETED', 'VISIT_ADDED', 'HOUSEHOLDER_ADDED']);
 });
+
+test('one answer per change, whatever the Activity Log meets (an impossible date)', async () => {
+  const juan = await login('juan01', 'JuanDela1');
+  await push(juan, { collection: 'interestedPeople', id: 'hh_odd', op: 'set', data: hh() });
+  const results = await push(juan,
+    { collection: 'interestedPeople/hh_odd/visits', id: 'v_odd', op: 'set', data: { interestedPersonId: 'hh_odd', visitDate: 1e20, outcome: 'BUSY', createdByPersonId: 'juan01', publisherPersonId: 'juan01' } },
+    { collection: 'interestedPeople', id: 'hh_odd2', op: 'set', data: hh() });
+  assert.equal(results.length, 2, 'the apps match answers to changes by position');
+  assert.deepEqual(results.map((r) => [r.id, r.status]), [['v_odd', 'ok'], ['hh_odd2', 'ok']]);
+  assert.deepEqual(activitiesFor({ collection: 'interestedPeople/hh_odd/visits', id: 'v', before: null, after: { visitDate: 1e20 } })[0].details, [{ label: 'Visit date', value: '—' }]);
+});

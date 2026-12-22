@@ -46,8 +46,14 @@ const TZ = 'Asia/Manila';
 
 const same = (a, b) => (a ?? null) === (b ?? null) || (a ?? '') === (b ?? '') || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const changedLabels = (fields, before, after) => [...new Set(Object.entries(fields).filter(([k]) => !same(before?.[k], after?.[k])).map(([, l]) => l))];
-const monthName = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? new Date(Number(ms)).toLocaleDateString('en-US', { timeZone: TZ, month: 'long', year: 'numeric' }) : null);
-const dayName = (ms) => (Number.isFinite(Number(ms)) && Number(ms) > 0 ? new Date(Number(ms)).toLocaleDateString('en-US', { timeZone: TZ, month: 'long', day: 'numeric', year: 'numeric' }) : null);
+/** A date a person can read, or null for anything that is not a real date (never "Invalid Date", never a throw). */
+const dateText = (ms, options) => {
+  const d = new Date(Number(ms));
+  if (!(Number(ms) > 0) || Number.isNaN(d.getTime())) return null;
+  try { return d.toLocaleDateString('en-US', { timeZone: TZ, ...options }); } catch { return null; }
+};
+const monthName = (ms) => dateText(ms, { month: 'long', year: 'numeric' });
+const dayName = (ms) => dateText(ms, { month: 'long', day: 'numeric', year: 'numeric' });
 
 /** The time an activity happened: the device's (an op's `at`, else the document's updatedAt) when believable, else [now]. */
 export function activityTime(candidates, now = Date.now()) {

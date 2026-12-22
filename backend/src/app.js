@@ -323,19 +323,24 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
           return { status: 'ok', ...written };
         });
         results.push({ collection, id, ...result });
+        // Saved: from here on nothing may add a second answer for this op (the apps match answers to ops by position).
+        if (opKey && result.status === 'ok') await store.secPut('cop', opKey, req.personId, { result, at: Date.now() }).catch((e) => console.error('op id not saved', e.message));
         if (logged && result.status === 'ok') {
-          const parentGone = !logged.after && deletedRecords.has(/^interestedPeople\/([^/]+)\/visits$/.exec(collection)?.[1]);
-          const entries = parentGone ? [] : activitiesFor({ collection, id, before: logged.before, after: logged.after });
-          if (logged.promoted) {
-            entries.push({ type: 'STATUS_CHANGED', summary: 'Householder status automatically changed to Return Visit', recordId: logged.promoted, parentId: null,
-              details: [{ label: 'From', value: 'Searching' }, { label: 'To', value: 'Return Visit' }] });
-          }
-          // The time it happened on the device (a change made offline arrives later), when believable.
-          if (entries.length) {
-            await logActivities(store, { actorId: req.personId, where: await whereOf().catch(() => null), key: `${collection}_${id}_v${result.version}`, at: activityTime([op.at, logged.after?.updatedAt]), entries });
+          try {
+            const parentGone = !logged.after && deletedRecords.has(/^interestedPeople\/([^/]+)\/visits$/.exec(collection)?.[1]);
+            const entries = parentGone ? [] : activitiesFor({ collection, id, before: logged.before, after: logged.after });
+            if (logged.promoted) {
+              entries.push({ type: 'STATUS_CHANGED', summary: 'Householder status automatically changed to Return Visit', recordId: logged.promoted, parentId: null,
+                details: [{ label: 'From', value: 'Searching' }, { label: 'To', value: 'Return Visit' }] });
+            }
+            // The time it happened on the device (a change made offline arrives later), when believable.
+            if (entries.length) {
+              await logActivities(store, { actorId: req.personId, where: await whereOf().catch(() => null), key: `${collection}_${id}_v${result.version}`, at: activityTime([op.at, logged.after?.updatedAt]), entries });
+            }
+          } catch (e) {
+            console.error('group activity not logged', collection, id, e?.message ?? e);
           }
         }
-        if (opKey && result.status === 'ok') await store.secPut('cop', opKey, req.personId, { result, at: Date.now() }).catch((e) => console.error('op id not saved', e.message));
       } catch (e) {
         console.error('push op failed', collection, id, e);
         // A problem on this side, not in the change: "retry" tells the apps to keep it queued and send it again (the opId keeps that safe).
