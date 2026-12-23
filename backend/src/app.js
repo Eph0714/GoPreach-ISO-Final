@@ -18,7 +18,7 @@ import { mountCoCongregations } from './coCongregations.js';
 import { mountCoFiles } from './coFiles.js';
 import { mountCoManual } from './coManual.js';
 import { mountPublisherEdit } from './publisherEdit.js';
-import { mountDuplicates } from './duplicates.js';
+import { mountDuplicates, confirmedDuplicateOf } from './duplicates.js';
 import { mountMinistryHistory, recordMinistryEvents } from './ministryHistory.js';
 import { mountAppReleases } from './appReleases.js';
 import { mountGroupActivity, activitiesFor, logActivities, memberGroupOf, activityTime } from './groupActivity.js';
@@ -308,6 +308,12 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
             return existing.deleted
               ? { status: 'gone', reason: 'This record was deleted on another device.', current: { version: existing.version, deleted: true } }
               : { status: 'conflict', reason: 'This record was changed on another device.', current: { version: existing.version, deleted: false } };
+          }
+          // A NEW householder record that is the same person (name at least 98% alike + matching address) as an active saved one is
+          // refused, whichever app sends it, also when it was made offline: "This householder is already assigned to [publisher]."
+          if (op.op === 'set' && collection === 'interestedPeople' && (!existing || existing.deleted)) {
+            const dup = await confirmedDuplicateOf(tx, id, data, [data.congregationId ?? null, actor.congregationId ?? null]);
+            if (dup) return { status: 'denied', reason: dup.message, duplicate: dup };
           }
           if (op.op === 'delete') {
             if (!existing || existing.deleted) return { status: 'ok', version: existing?.version ?? 0, seq: existing?.seq ?? 0 };

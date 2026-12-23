@@ -133,3 +133,49 @@ test('the thresholds are settings, adjustable without code', async () => {
   await put('appSettings', 'duplicateMatching', {});
   assert.equal(DEFAULTS.nameThreshold, 0.85);
 });
+
+// ---- Enforced on save: a NEW householder that is the same person (name ≥98% + matching address) is refused --------------------
+const push = async (who, ops) => {
+  const r = await fetch(`${base}/v1/sync/push`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dev-person': who }, body: JSON.stringify({ ops }) });
+  return (await r.json()).results;
+};
+const create = (id, extra) => ({ collection: 'interestedPeople', id, op: 'set', data: rec({ publisherPersonId: 'pub2', ...extra }) });
+
+test('save: the same name (any spelling) at the same address is refused with who it is assigned to; it is not written', async () => {
+  const [r] = await push('pub2', [create('dupNew1', { name: 'juan  dela-cruz', barangay: 'Brgy. Quezon', gpsLat: 16.7, gpsLng: 121.5 })]);
+  assert.equal(r.status, 'denied');
+  assert.equal(r.reason, 'This householder is already assigned to Pat One.');
+  assert.equal(r.duplicate.id, 'rv1');
+  assert.equal(r.duplicate.address, 'matched');
+  assert.equal(await store.get('interestedPeople', 'dupNew1'), null, 'nothing saved');
+  const [ocr] = await push('pub2', [create('dupNew2', { name: 'JUAN DELA CRU2' })]);
+  assert.equal(ocr.status, 'denied', 'an OCR slip is the same name');
+});
+
+test('save: no address on one side, coordinates within 50 m confirm it; farther, it is left to the person', async () => {
+  const [near] = await push('pub2', [create('dupNear', { province: null, cityMunicipality: null, barangay: null, gpsLat: 16.5201, gpsLng: 121.18 })]);
+  assert.equal(near.status, 'denied');
+  assert.equal(near.duplicate.address, 'coordinates');
+  const [far] = await push('pub2', [create('dupFar', { province: null, cityMunicipality: null, barangay: null, gpsLat: 16.53, gpsLng: 121.18 })]);
+  assert.equal(far.status, 'ok');
+});
+
+test('save: a different address, another name at the same place, "Jr", an inactive match and edits are all allowed', async () => {
+  const results = await push('pub2', [
+    create('okBrgy', { barangay: 'Roxas' }),
+    create('okMember', { name: 'Maria Dela Cruz' }),
+    create('okJr', { name: 'Juan Dela Cruz Jr' }),
+    create('okAna', { name: 'Ana Lim' }), // the saved Ana Lim is inactive
+  ]);
+  assert.deepEqual(results.map((x) => x.status), ['ok', 'ok', 'ok', 'ok']);
+  // Changing the saved record itself is not a new record.
+  const [edit] = await push('pub1', [{ collection: 'interestedPeople', id: 'rv1', op: 'set', data: rec({ remarks: 'Interested' }) }]);
+  assert.equal(edit.status, 'ok');
+});
+
+test('save: the Super Admin can turn the refusal off (appSettings duplicateMatching.enforce = false)', async () => {
+  await put('appSettings', 'duplicateMatching', { enforce: false });
+  const [r] = await push('pub2', [create('dupOff', {})]);
+  assert.equal(r.status, 'ok');
+  await put('appSettings', 'duplicateMatching', {});
+});

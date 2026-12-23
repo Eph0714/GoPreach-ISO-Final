@@ -198,3 +198,115 @@ export function mountDuplicates(app, store, auth) {
     }
   });
 }
+
+// ---- Enforced when a NEW householder record is saved (POST /v1/sync/push) ------------------------------------------------
+// The same rules as the Ministry Coordinates Tracker app (lib/core/duplicates.dart), so the phone, the web app and this server
+// agree. A record is the same householder only when BOTH hold:
+//   1. the name is the same, or at least `enforceThreshold` alike (98% by default), ignoring capitals, accents, spacing, punctuation,
+//      word order and OCR slips ("SANT0S"); unlike the check above, nothing is dropped ("Jr" is another person);
+//   2. the address matches: the same Municipality and Barangay (and Province when both have one); when one of them has no address,
+//      coordinates within `enforceRadiusMeters` confirm it. A different address is a separate record; an address that cannot be
+//      verified is left to the person (the apps ask them).
+// Coordinates or an address alone never make a duplicate: several householders may live at one place.
+
+const OCR = { 0: 'o', 1: 'i', '|': 'l', 5: 's', 8: 'b', 6: 'g', 2: 'z', 4: 'a', 7: 't', 3: 'e', 9: 'g' };
+const LETTER = /\p{L}/u;
+
+/** "Juan  Dela-Cruz" → "juan dela cruz"; "SANT0S" → "santos" (a digit inside a word is an OCR slip). */
+export function strictName(s) {
+  const t = fold(s);
+  let out = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c in OCR) out += LETTER.test(t[i - 1] ?? '') || LETTER.test(t[i + 1] ?? '') ? OCR[c] : ' ';
+    else out += c;
+  }
+  return out.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+}
+
+function plainDistance(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+const plainRatio = (a, b) => 1 - plainDistance(a, b) / Math.max(a.length, b.length);
+
+/** 0..1: 1 is the same name (capitals, accents, punctuation, OCR slips, spaces and word order aside). */
+export function strictNameSimilarity(a, b) {
+  const na = strictName(a), nb = strictName(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  const sa = na.split(' ').sort().join(' '), sb = nb.split(' ').sort().join(' ');
+  if (sa === sb || na.replace(/ /g, '') === nb.replace(/ /g, '')) return 1;
+  return Math.max(plainRatio(sa, sb), plainRatio(na, nb));
+}
+
+/** "matched" | "coordinates" (an address missing, confirmed by coordinates within [radius]) | "missing" | "different". */
+export function addressVerification(a, b, distance, radius = ENFORCE_DEFAULTS.enforceRadiusMeters) {
+  const p = [normalizePlace(a.province), normalizePlace(b.province)];
+  const m = [normalizePlace(a.cityMunicipality), normalizePlace(b.cityMunicipality)];
+  const g = [normalizePlace(a.barangay), normalizePlace(b.barangay)];
+  const differ = (x) => x[0] && x[1] && x[0] !== x[1];
+  if (differ(p) || differ(m) || differ(g)) return 'different';
+  if (m[0] && m[1] && g[0] && g[1]) return 'matched';
+  if (distance != null && distance <= radius) return 'coordinates';
+  return 'missing';
+}
+
+export const ENFORCE_DEFAULTS = Object.freeze({ enforce: true, enforceThreshold: 0.98, enforceRadiusMeters: 50 });
+
+export function enforceSettingsFrom(doc) {
+  const d = doc ?? {};
+  const s = { ...ENFORCE_DEFAULTS };
+  if (typeof d.enforce === 'boolean') s.enforce = d.enforce;
+  if (num(d.enforceThreshold) != null) s.enforceThreshold = Math.min(1, Math.max(0.9, d.enforceThreshold > 1 ? d.enforceThreshold / 100 : d.enforceThreshold));
+  if (num(d.enforceRadiusMeters) != null && d.enforceRadiusMeters > 0) s.enforceRadiusMeters = Math.min(500, d.enforceRadiusMeters);
+  return s;
+}
+
+/** The exact notice, the same on every app. */
+export const assignedMessage = (publisher) => `This householder is already assigned to ${publisher}.`;
+
+/**
+ * The saved, active householder that a NEW record [data] (id [id]) would duplicate, or null. [congregations]: where to look (the
+ * record's congregation and the writer's own). Returns { id, similarity, address, publisherPersonId, publisherName, message }.
+ */
+export async function confirmedDuplicateOf(tx, id, data, congregations) {
+  if (typeof data?.name !== 'string' || !strictName(data.name) || (data.status ?? 'ACTIVE') !== 'ACTIVE') return null;
+  const cfg = enforceSettingsFrom((await tx.get('appSettings', 'duplicateMatching'))?.data);
+  if (!cfg.enforce) return null;
+  const lat = num(data.gpsLat), lng = num(data.gpsLng);
+  let best = null;
+  const seen = new Set();
+  for (const cong of new Set(congregations.filter((c) => c != null))) {
+    for (const row of await tx.list('interestedPeople', cong)) {
+      if (row.id === id || seen.has(row.id)) continue;
+      seen.add(row.id);
+      const r = row.data ?? {};
+      if ((r.status ?? 'ACTIVE') !== 'ACTIVE') continue;
+      const similarity = strictNameSimilarity(data.name, r.name);
+      if (similarity < cfg.enforceThreshold) continue;
+      const near = hasPoint(lat, lng) && hasPoint(r.gpsLat, r.gpsLng) ? haversineMeters(lat, lng, r.gpsLat, r.gpsLng) : null;
+      const address = addressVerification(data, r, near, cfg.enforceRadiusMeters);
+      if (address !== 'matched' && address !== 'coordinates') continue;
+      if (!best || similarity > best.similarity) best = { id: row.id, r, similarity, address };
+    }
+  }
+  if (!best) return null;
+  const ownerId = best.r.publisherPersonId || null;
+  const owner = ownerId ? (await tx.get('people', ownerId))?.data : null;
+  const publisherName = owner ? fullName(owner) || null : null;
+  return {
+    id: best.id,
+    name: best.r.name ?? '',
+    similarity: Math.round(best.similarity * 1000) / 10,
+    address: best.address,
+    publisherPersonId: ownerId,
+    publisherName,
+    message: publisherName ? assignedMessage(publisherName) : 'This householder is already saved (not assigned to a publisher yet).',
+  };
+}
