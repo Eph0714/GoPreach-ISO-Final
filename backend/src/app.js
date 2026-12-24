@@ -23,7 +23,7 @@ import { mountMinistryHistory, recordMinistryEvents } from './ministryHistory.js
 import { mountAppReleases } from './appReleases.js';
 import { mountGroupActivity, activitiesFor, logActivities, memberGroupOf, activityTime } from './groupActivity.js';
 import { mountAccounts } from './accounts.js';
-import { companionScope } from './companion.js';
+import { companionScope, officerGroupOf } from './companion.js';
 import { saveGroupTerritory, removeGroupTerritory, removeAssignment, validateSave } from './territory.js';
 
 const MAX_OPS = 200;
@@ -312,7 +312,11 @@ export function createApp(store, { devAuth = false, health = () => ({}), publicL
           // A NEW householder record that is the same person (name at least 98% alike + matching address) as an active saved one is
           // refused, whichever app sends it, also when it was made offline: "This householder is already assigned to [publisher]."
           if (op.op === 'set' && collection === 'interestedPeople' && (!existing || existing.deleted)) {
-            const dup = await confirmedDuplicateOf(tx, id, data, [data.congregationId ?? null, actor.congregationId ?? null]);
+            let dup = await confirmedDuplicateOf(tx, id, data, [data.congregationId ?? null, actor.congregationId ?? null]);
+            // The Overseer, Servant or Assistant of an FS Group may save it all the same, unless it is their own record already.
+            if (dup && actor.congregationId && (await officerGroupOf(tx, tx.get, actor, actor.congregationId))) {
+              dup = await confirmedDuplicateOf(tx, id, data, [data.congregationId ?? null, actor.congregationId], { onlyOwnedBy: actor.personId });
+            }
             if (dup) return { status: 'denied', reason: dup.message, duplicate: dup };
           }
           if (op.op === 'delete') {

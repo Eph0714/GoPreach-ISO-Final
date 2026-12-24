@@ -191,7 +191,12 @@ export function mountDuplicates(app, store, auth) {
           confidence: m.confidence, similarity: Math.round(m.similarity * 100), distanceMeters: m.distanceMeters, reasons: m.reasons,
         });
       }
-      res.json({ matches, settings: { nameThreshold: cfg.nameThreshold, radiusMeters: cfg.radiusMeters } });
+      // What saving the record would be refused for (see confirmedDuplicateOf), also when it is another publisher's record the caller may not
+      // open: the apps warn before saving, with no more than the refusal itself says (the name and who it is assigned to).
+      const dup = b.excludeId ? null : await confirmedDuplicateOf({ get, list: (c, cong) => store.list(c, cong) }, null,
+        { name: b.name, province: b.province, cityMunicipality: b.cityMunicipality, barangay: b.barangay, gpsLat: lat, gpsLng: lng }, [congregation]);
+      const assigned = dup ? { id: dup.id, name: dup.name, publisherPersonId: dup.publisherPersonId, publisherName: dup.publisherName, message: dup.message } : null;
+      res.json({ matches, assigned, settings: { nameThreshold: cfg.nameThreshold, radiusMeters: cfg.radiusMeters } });
     } catch (e) {
       console.error('duplicate check failed', e);
       res.status(500).json({ error: 'Server error' });
@@ -273,9 +278,10 @@ export const assignedMessage = (publisher) => `This householder is already assig
 
 /**
  * The saved, active householder that a NEW record [data] (id [id]) would duplicate, or null. [congregations]: where to look (the
- * record's congregation and the writer's own). Returns { id, similarity, address, publisherPersonId, publisherName, message }.
+ * record's congregation and the writer's own). [onlyOwnedBy]: look only at this person's own records (an FS Group officer may save a
+ * householder that is assigned to someone else, but not their own twice). Returns { id, similarity, address, publisherPersonId, publisherName, message }.
  */
-export async function confirmedDuplicateOf(tx, id, data, congregations) {
+export async function confirmedDuplicateOf(tx, id, data, congregations, { onlyOwnedBy = null } = {}) {
   if (typeof data?.name !== 'string' || !strictName(data.name) || (data.status ?? 'ACTIVE') !== 'ACTIVE') return null;
   const cfg = enforceSettingsFrom((await tx.get('appSettings', 'duplicateMatching'))?.data);
   if (!cfg.enforce) return null;
@@ -287,7 +293,7 @@ export async function confirmedDuplicateOf(tx, id, data, congregations) {
       if (row.id === id || seen.has(row.id)) continue;
       seen.add(row.id);
       const r = row.data ?? {};
-      if ((r.status ?? 'ACTIVE') !== 'ACTIVE') continue;
+      if ((r.status ?? 'ACTIVE') !== 'ACTIVE' || (onlyOwnedBy && r.publisherPersonId !== onlyOwnedBy)) continue;
       const similarity = strictNameSimilarity(data.name, r.name);
       if (similarity < cfg.enforceThreshold) continue;
       const near = hasPoint(lat, lng) && hasPoint(r.gpsLat, r.gpsLng) ? haversineMeters(lat, lng, r.gpsLat, r.gpsLng) : null;

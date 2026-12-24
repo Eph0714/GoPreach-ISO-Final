@@ -368,6 +368,8 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
       // scoped pull already sends), so the module can count the publishers who have no records yet. Nobody else gets the list.
       let groupRole = null;
       let groupMembers = null;
+      // Overseer, Servant or Assistant of an FS Group, also for someone whose scope is the whole congregation (a Secretary who is a Group Servant too).
+      const groupOfficer = actor.congregationId ? (await officerGroupOf(store, get, actor, actor.congregationId)) != null : false;
       if (scope.kind === 'group' && group && !group.deleted) {
         const g = group.data;
         groupRole = [['OVERSEER', g.overseerPersonId], ['SERVANT', g.servantPersonId], ['ASSISTANT', g.assistantPersonId]].find(([, id]) => id === req.personId)?.[0] ?? null;
@@ -403,7 +405,7 @@ export function mountCompanion(app, { store, auth, enabled, sec, issue, secret, 
         territories,
         name: displayName(p), firstName: p.firstName ?? '', middleInitial: p.middleInitial ?? null, lastName: p.lastName ?? '', extensionName: p.extensionName ?? null,
         congregationId: actor.congregationId, congregation: await congregationName(actor.congregationId),
-        groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null, groupRole, groupMembers,
+        groupId, group: group && !group.deleted ? str(group.data.name, 120) || null : null, groupRole, groupOfficer, groupMembers,
         groupActivity: activityGroupId ? { groupId: activityGroupId, group: activityGroup && !activityGroup.deleted ? str(activityGroup.data.name, 120) || null : null } : null,
         // The FS Group's own colour (its territory on the Territory Map), as GoPreach draws it.
         groupColor: group && !group.deleted && /^#[0-9A-Fa-f]{6}$/.test(String(group.data.color ?? '')) ? String(group.data.color).toUpperCase() : null,

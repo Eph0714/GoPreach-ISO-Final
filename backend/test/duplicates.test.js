@@ -152,6 +152,28 @@ test('save: the same name (any spelling) at the same address is refused with who
   assert.equal(ocr.status, 'denied', 'an OCR slip is the same name');
 });
 
+test('the check warns before saving about a record the caller may not open, with only its name and publisher', async () => {
+  const r = await ask('pub2', NEW);
+  assert.equal(r.body.matches.length, 0, 'still not listed');
+  assert.deepEqual(r.body.assigned, { id: 'rv1', name: 'JUAN DELA CRUZ', publisherPersonId: 'pub1', publisherName: 'Pat One', message: 'This householder is already assigned to Pat One.' });
+  assert.equal((await ask('pub2', { ...NEW, barangay: 'Roxas' })).body.assigned, null, 'a different address');
+  assert.equal((await ask('pubB', { ...NEW, name: 'Maria Santos' })).body.assigned, null, 'never another congregation');
+});
+
+test('save: the Overseer, Servant or Assistant of an FS Group may save a householder assigned to someone else, never their own twice', async () => {
+  for (const slot of ['overseerPersonId', 'servantPersonId', 'assistantPersonId']) {
+    await put('groups', 'g2', { congregationId: 'congA', status: 'ACTIVE', name: 'Group 2', [slot]: 'pub2' });
+    const [r] = await push('pub2', [create('byOfficer', {})]);
+    assert.equal(r.status, 'ok', slot);
+    const [twice] = await push('pub2', [create('byOfficerTwice', {})]);
+    assert.equal(twice.status, 'denied', 'their own record already');
+    await store.transaction((tx) => tx.remove('interestedPeople', 'byOfficer', 'seed'));
+  }
+  await store.transaction((tx) => tx.remove('groups', 'g2', 'seed'));
+  const [no] = await push('pub2', [create('notOfficer', {})]);
+  assert.equal(no.status, 'denied', 'a publisher without the role is still refused');
+});
+
 test('save: no address on one side, coordinates within 50 m confirm it; farther, it is left to the person', async () => {
   const [near] = await push('pub2', [create('dupNear', { province: null, cityMunicipality: null, barangay: null, gpsLat: 16.5201, gpsLng: 121.18 })]);
   assert.equal(near.status, 'denied');
